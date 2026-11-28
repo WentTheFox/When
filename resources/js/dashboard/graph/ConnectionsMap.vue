@@ -16,6 +16,7 @@ import SourceBadge from '../../Components/SourceBadge.vue';
 import { decryptString } from '../../crypto';
 import { useResolvedTheme } from '../../composables/useTheme';
 import { swatchByKey } from '../../free/color-palette';
+import { matchConnection, parseAlternativeNames } from '../alternativeNames';
 import { buildConnectionsHash, buildConnectionsSearch } from '../connectionsHash';
 import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
@@ -28,6 +29,7 @@ import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewpo
 
 interface MapConnection { id: string; name_ciphertext: string; preferred_identity: string | null }
 interface MapSource { id: string; category_id: string | null; name_ciphertext: string; icon_ciphertext: string | null }
+interface MapAlternativeNames { connection_id: string; value_ciphertext: string | null; identifier_list_value: string[] | null }
 interface MapCategory { id: string; icon_ciphertext: string | null }
 
 const props = defineProps<{
@@ -35,6 +37,8 @@ const props = defineProps<{
   sources: MapSource[];
   categories: MapCategory[];
   profiles: Record<string, LinkedProfiles>;
+  /** The values of the field other names are kept in (Settings), if one is chosen. */
+  alternativeNames?: MapAlternativeNames[];
 }>();
 
 /** Scales (world units to pixels) from which names, then pictures, are drawn. */
@@ -100,6 +104,25 @@ function nameOf(id: string): string {
   return names.value[id] ?? '';
 }
 
+// ---- search ----------------------------------------------------------------------------------------------
+
+const search = ref('');
+/** Decrypted other names by connection id, matched by the search in the background (never shown as labels). */
+const alternatives = ref<Record<string, string[]>>({});
+const query = computed(() => search.value.trim().toLowerCase());
+
+/** Ids of the nodes on screen that match the search by name or, for connections, by another name. */
+const matches = computed<Set<string>>(() => {
+  const found = new Set<string>();
+  if (!query.value) return found;
+  active.value.nodes.forEach((n) => {
+    if (matchConnection(nameOf(n.id), n.type === 'connection' ? (alternatives.value[n.id] ?? []) : [], query.value).matches) found.add(n.id);
+  });
+  return found;
+});
+const dimmed = (id: string) => !!query.value && !matches.value.has(id);
+function clearSearch(): void { search.value = ''; }
+
 const focusName = computed(() => (focusId.value ? nameOf(focusId.value) : ''));
 
 function pictureOf(id: string): string | null {
@@ -131,7 +154,7 @@ const badges = computed(() => {
     const r = radiusOf(node);
     if (s.x < -r || s.y < -r || s.x > size.width + r || s.y > size.height + r) return [];
 
-    return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2 }];
+    return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id) }];
   });
 });
 
@@ -251,6 +274,7 @@ function draw(): void {
     const r = radiusOf(node);
     if (!inView(p, r + 40)) return;
 
+    ctx.globalAlpha = dimmed(node.id) ? 0.2 : 1;
     const picture = showPictures && node.type === 'connection' ? pictureOf(node.id) : null;
     const img = picture ? imageFor(picture) : null;
 
@@ -288,14 +312,23 @@ function draw(): void {
       ctx.stroke();
     }
 
+    if (matches.value.has(node.id)) {
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r + 5, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = dark ? '#ffd24a' : '#e08a00';
+      ctx.stroke();
+    }
+
     const label = nameOf(node.id);
-    if (label && (showLabels || trail.value.includes(node.id))) {
+    if (label && (showLabels || trail.value.includes(node.id) || matches.value.has(node.id))) {
       ctx.lineWidth = 3;
       ctx.strokeStyle = dark ? 'rgba(30,30,29,0.9)' : 'rgba(252,252,251,0.9)';
       ctx.strokeText(label, p.x, p.y + r + 4);
       ctx.fillStyle = dark ? '#ecebe8' : '#2b2a28';
       ctx.fillText(label, p.x, p.y + r + 4);
     }
+    ctx.globalAlpha = 1;
   });
 }
 
@@ -447,6 +480,7 @@ function onWheel(e: WheelEvent): void {
 }
 
 function onKey(e: KeyboardEvent): void {
+  if (e.target instanceof HTMLInputElement) return; // typing in the search box
   if (e.key === 'Escape') clearFocus();
   else if (e.key === '+' || e.key === '=') zoomBy(1.4);
   else if (e.key === '-') zoomBy(1 / 1.4);
@@ -478,6 +512,23 @@ async function decryptNames(): Promise<void> {
   if (!vaultUnlocked.value) return;
   names.value = next;
   icons.value = nextIcons;
+  await decryptAlternatives();
+}
+
+async function decryptAlternatives(): Promise<void> {
+  const next: Record<string, string[]> = {};
+  for (const value of props.alternativeNames ?? []) {
+    if (value.identifier_list_value) {
+      next[value.connection_id] = parseAlternativeNames(value.identifier_list_value);
+    } else if (value.value_ciphertext) {
+      try {
+        next[value.connection_id] = parseAlternativeNames(await decryptString(await getRecordKey(value.connection_id), value.value_ciphertext));
+      } catch (error) {
+        console.error(error);
+      }
+    }
+  }
+  if (vaultUnlocked.value) alternatives.value = next;
 }
 
 async function onUnlocked(): Promise<void> {
@@ -491,7 +542,7 @@ async function onUnlocked(): Promise<void> {
 onVaultLockChange({
   unlocked: vaultUnlocked,
   run: () => void onUnlocked(),
-  cleanup: () => { names.value = {}; icons.value = {}; relationshipEdges.value = []; clearFocus(); },
+  cleanup: () => { names.value = {}; icons.value = {}; alternatives.value = {}; search.value = ''; relationshipEdges.value = []; clearFocus(); },
 });
 
 /**
@@ -511,7 +562,7 @@ function restoreFocusFromUrl(): void {
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([names, resolvedTheme, hover], () => scheduleDraw());
+watch([names, resolvedTheme, hover, matches], () => scheduleDraw());
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -579,7 +630,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
       v-for="badge in badges"
       :key="badge.id"
       class="wtf-map-badge"
-      :class="{ 'is-focus': trail.includes(badge.id), 'is-hover': badge.id === hover?.id }"
+      :class="{ 'is-focus': trail.includes(badge.id), 'is-hover': badge.id === hover?.id, 'is-match': badge.match, 'is-dim': badge.dim }"
       :style="{ left: `${badge.x}px`, top: `${badge.y}px`, width: `${badge.diameter}px`, height: `${badge.diameter}px`, fontSize: `${badge.diameter * 0.62}px` }"
     >
       <SourceBadge :icon-key="badge.icon" :color-key="badge.color_key" size="100%" />
@@ -605,6 +656,12 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
           <AppIcon :icon="XIcon" /> Clear focus
         </button>
       </div>
+    </div>
+
+    <div class="wtf-map-search input-group input-group-sm shadow-sm" role="search">
+      <input v-model="search" type="search" class="form-control" placeholder="Search connections and sources" aria-label="Search the map" @keydown.esc.stop="clearSearch">
+      <span v-if="query" class="input-group-text">{{ matches.size }} {{ matches.size === 1 ? 'match' : 'matches' }}</span>
+      <button v-if="search" type="button" class="btn btn-secondary" aria-label="Clear search" title="Clear search" @click="clearSearch"><AppIcon :icon="XIcon" /></button>
     </div>
 
     <div class="wtf-map-zoom btn-group-vertical shadow-sm" role="group" aria-label="Zoom controls">
@@ -639,6 +696,9 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
 .wtf-map-zoom { position: absolute; right: 0.75rem; top: 0.75rem; }
 .wtf-map-focus { position: absolute; left: 0.75rem; top: 0.75rem; max-width: calc(100% - 5rem); }
 .wtf-map-badge { display: flex; position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--bs-body-bg); }
+.wtf-map-search { position: absolute; right: 3.5rem; top: 0.75rem; width: min(22rem, calc(100% - 20rem)); min-width: 12rem; }
+.wtf-map-badge.is-dim { opacity: 0.2; }
+.wtf-map-badge.is-match { box-shadow: 0 0 0 3px #e08a00; }
 .wtf-map-badge.is-focus, .wtf-map-badge.is-hover { box-shadow: 0 0 0 3px var(--bs-emphasis-color); }
 .wtf-map-tooltip { position: absolute; pointer-events: none; max-width: 18rem; z-index: 2; }
 .wtf-map-tooltip-avatar { width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
