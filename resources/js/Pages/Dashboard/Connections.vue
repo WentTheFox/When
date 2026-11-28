@@ -320,6 +320,12 @@ const pageTab = ref<string>(PAGE_TABS[initialHash.tab]);
 const selectedConnectionId = ref<string | null>(initialIdFor('connections', props.connections));
 const selectedSourceId = ref<string | null>(initialIdFor('sources', props.sources));
 
+/** Opens a connection on the Connections tab (from a source's introducers). */
+function openConnectionTab(id: string): void {
+  selectedConnectionId.value = id;
+  pageTab.value = PAGE_TABS.connections;
+}
+
 /** Opens a source on the Sources tab (from an introducer field on a connection's card). */
 function openSourceTab(id: string): void {
   selectedSourceId.value = id;
@@ -2243,7 +2249,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
 
       <BTab :id="PAGE_TABS.sources">
         <template #title>Sources <BBadge variant="secondary" pill class="ms-1">{{ sourceItems.length }}</BBadge></template>
-        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" :connection-options="connectionOptions" :introducers="sourceIntroducers" :introducers-enabled="!!primaryIntroducerFieldId" :introducers-label="primaryIntroducerLabel" @add="addSource" @update="updateSource" @remove="removeSource" />
+        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" :connection-options="connectionOptions" :introducers="sourceIntroducers" :introducers-enabled="!!primaryIntroducerFieldId" :introducers-label="primaryIntroducerLabel" @add="addSource" @update="updateSource" @remove="removeSource" @open-connection="openConnectionTab" />
       </BTab>
 
       <BTab :id="PAGE_TABS.categories">

@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { ArrowRightIcon } from '@lucide/vue';
 import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
 import { computed, ref, watch } from 'vue';
 import SearchableSelect from '../Components/SearchableSelect.vue';
+import AppIcon from '../Components/AppIcon.vue';
+import ConnectionAvatar from '../Components/ConnectionAvatar.vue';
 import EncryptedInput from '../Components/EncryptedInput.vue';
 import EncryptedText from '../Components/EncryptedText.vue';
 import SourceBadge from '../Components/SourceBadge.vue';
@@ -46,7 +49,7 @@ const props = withDefaults(defineProps<{
   /** The name of the primary introducer field, named in the help text ('' until it has been decrypted). */
   introducersLabel?: string;
 }>(), { connectionOptions: () => [], introducers: () => ({}), introducersEnabled: false, introducersLabel: '' });
-const emit = defineEmits<{ add: [string]; update: [string, string, string | null, string | null, string | null, string[] | null]; remove: [string] }>();
+const emit = defineEmits<{ openConnection: [string]; add: [string]; update: [string, string, string | null, string | null, string | null, string[] | null]; remove: [string] }>();
 
 /** What a source shows before its name: its own icon/color, else its category's. */
 function lookOf(source: SourceOption) {
@@ -189,6 +192,22 @@ async function remove(): Promise<void> {
               :options="connectionOptions.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords }))"
               :disabled="pending"
             />
+            <ul v-if="editIntroducers.length" class="list-unstyled mt-2 mb-0">
+              <li v-for="id in editIntroducers" :key="id" class="d-flex align-items-center gap-2 mb-1">
+                <ConnectionAvatar :src="connectionOptions.find((c) => c.id === id)?.avatar" />
+                <span>{{ connectionOptions.find((c) => c.id === id)?.label ?? '?' }}</span>
+                <BButton
+                  v-if="connectionOptions.some((c) => c.id === id)"
+                  size="sm"
+                  variant="outline-secondary"
+                  :aria-label="`Open ${connectionOptions.find((c) => c.id === id)?.label}`"
+                  :title="`Open ${connectionOptions.find((c) => c.id === id)?.label}`"
+                  @click="emit('openConnection', id)"
+                >
+                  <AppIcon :icon="ArrowRightIcon" /> Open
+                </BButton>
+              </li>
+            </ul>
             <div class="form-text">Kept in each connection's “{{ introducersLabel || 'introducer' }}” field, so the two stay in step.</div>
           </BFormGroup>
           <BButton size="sm" variant="primary" :disabled="pending" @click="save">Save</BButton>
