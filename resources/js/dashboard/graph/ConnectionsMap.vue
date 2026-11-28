@@ -22,6 +22,7 @@ import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
 import { layoutGraph, radialLayout } from './layout';
+import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
 import { buildIntroducerEdges, buildRelationshipEdges } from './relationshipEdges';
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
@@ -252,7 +253,10 @@ function draw(): void {
   const inView = (p: Point, r: number) => p.x > -r && p.y > -r && p.x < size.width + r && p.y < size.height + r;
 
   ctx.lineCap = 'round';
-  active.value.edges.forEach((e) => {
+  // A connection that lists a source in an introducer field points at it; that arrow replaces the source's own.
+  const { arrows, lines } = arrowsFor(active.value.edges);
+
+  lines.forEach((e) => {
     const a = screen(e.from); const b = screen(e.to);
     if (!a || !b) return;
     const highlighted = hover.value && (e.from === hover.value.id || e.to === hover.value.id);
@@ -264,12 +268,14 @@ function draw(): void {
     ctx.stroke();
   });
 
-  // Introducer edges are one-way: an arrowhead just short of the node they point at.
-  const arrowColor = INTRODUCER_COLOR[dark ? 'dark' : 'light'];
+  // Arrowheads, one per link that has a direction, just short of the node they point at:
+  //  - introducer fields: from the connection that led to meeting or discovering, to the connection or source;
+  //  - a source always introduces: from it to each connection met through it (unless that connection introduced the source).
+  const introducerColor = INTRODUCER_COLOR[dark ? 'dark' : 'light'];
+  const sourceArrowColor = dark ? 'rgba(180,179,174,0.95)' : 'rgba(100,98,93,0.9)';
   const targetOf = new Map(active.value.nodes.map((n) => [n.id, n]));
-  active.value.edges.forEach((e) => {
-    if (e.kind !== 'introducer') return;
-    const a = screen(e.from); const b = screen(e.to); const target = targetOf.get(e.to);
+  arrows.forEach((arrow) => {
+    const a = screen(arrow.from); const b = screen(arrow.to); const target = targetOf.get(arrow.to);
     if (!a || !b || !target) return;
     const angle = Math.atan2(b.y - a.y, b.x - a.x);
     const len = Math.max(7, Math.min(14, 7 * Math.pow(view.scale, 0.5)));
@@ -280,7 +286,7 @@ function draw(): void {
     ctx.lineTo(tipX - len * Math.cos(angle - Math.PI / 7), tipY - len * Math.sin(angle - Math.PI / 7));
     ctx.lineTo(tipX - len * Math.cos(angle + Math.PI / 7), tipY - len * Math.sin(angle + Math.PI / 7));
     ctx.closePath();
-    ctx.fillStyle = arrowColor;
+    ctx.fillStyle = arrow.kind === 'introducer' ? introducerColor : sourceArrowColor;
     ctx.fill();
   });
 

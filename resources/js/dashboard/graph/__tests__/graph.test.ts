@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { arrowsFor } from '../arrows';
 import { layoutGraph, radialLayout } from '../layout';
 import { focusSubgraph } from '../neighbourhood';
 import type { GraphEdge, GraphNode } from '../types';
@@ -73,5 +74,28 @@ describe('viewport', () => {
     expect((l.x + r.x) / 2).toBeCloseTo(250);
     expect(l.x).toBeGreaterThanOrEqual(0);
     expect(r.x).toBeLessThanOrEqual(500);
+  });
+});
+
+describe('arrowsFor', () => {
+  it('points a source at the connections met through it, and an introducer field at its targets', () => {
+    const { arrows } = arrowsFor([
+      { from: 'a', to: 's', kind: 'introduced' },
+      { from: 'b', to: 'c', kind: 'introducer' },
+      { from: 'b', to: 'c', kind: 'mutual' },
+    ]);
+
+    expect(arrows).toEqual([{ from: 's', to: 'a', kind: 'source' }, { from: 'b', to: 'c', kind: 'introducer' }]);
+  });
+
+  it('keeps the arrow towards the source when the connection is also its introducer, and drops the source\'s own', () => {
+    const { arrows, lines } = arrowsFor([
+      { from: 'a', to: 's', kind: 'introduced' },
+      { from: 'a', to: 's', kind: 'introducer' },
+      { from: 'b', to: 's', kind: 'introduced' },
+    ]);
+
+    expect(arrows).toEqual([{ from: 'a', to: 's', kind: 'introducer' }, { from: 's', to: 'b', kind: 'source' }]);
+    expect(lines.map((e) => `${e.from}>${e.to}:${e.kind}`)).toEqual(['a>s:introducer', 'b>s:introduced']);
   });
 });
