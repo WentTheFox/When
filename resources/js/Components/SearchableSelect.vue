@@ -67,9 +67,18 @@ const hasLead = computed(() => props.options.some((o) => o.swatch || o.sourceIco
 const hasWideLead = computed(() => props.options.some((o) => o.sourceIcon || o.avatar));
 const hasIcons = computed(() => props.options.some((o) => o.icon));
 const hasFlags = computed(() => props.options.some((o) => o.flag));
+/**
+ * What was chosen when the list opened (multiple mode): with no search these come first, so they are easy to find
+ * and untick. A snapshot, not live, so ticking or unticking a row doesn't make it jump while you are using the list.
+ */
+const pinned = ref<Set<string>>(new Set());
 const visible = computed(() => {
   const q = query.value.trim();
   let matches = props.options;
+  if (!q && props.multiple && pinned.value.size && !props.options.some((o) => o.group)) {
+    // Stable: each half keeps the list's own order. Skipped with groups, whose headings need their rows adjacent.
+    matches = [...props.options.filter((o) => pinned.value.has(o.value)), ...props.options.filter((o) => !pinned.value.has(o.value))];
+  }
   if (q) {
     // Exact name/code/alias hits first ("uk" -> United Kingdom before Ukraine), then prefixes, then substrings; ties keep list order.
     const ranked: { option: SelectOption; rank: number; index: number }[] = [];
@@ -114,6 +123,7 @@ watch(open, async (isOpen) => {
     window.addEventListener('scroll', place, true);
     window.addEventListener('resize', place);
     query.value = '';
+    pinned.value = new Set(chosen.value);
     place();
     await nextTick();
     search.value?.focus();
