@@ -166,27 +166,6 @@ function render(): void {
     const icon = icons.value[n.id];
     return n.type === 'source' && icon ? [{ id: n.id, icon, color_key: n.color_key, x: n.x, y: n.y, diameter: nodeRadiusFor(n) * 2 }] : [];
   });
-
-  // Pass 3: "introduced" arrowheads (connection -> source), on top of everything so they're never
-  // hidden under a node. Plain connection<->connection edges carry no directionality in this schema
-  // (unlike the reference app's edges table) so they never get one.
-  const arrowLen = Math.max(3, Math.min(7, 7 * scale));
-  edges.forEach((e) => {
-    if (e.kind !== 'introduced') return;
-    const a = byId.get(e.from)!; const b = byId.get(e.to)!;
-    const dx = b.x - a.x; const dy = b.y - a.y;
-    const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-    const ux = dx / dist; const uy = dy / dist;
-    const tipX = b.x - ux * (nodeRadiusFor(b) + arrowLen); const tipY = b.y - uy * (nodeRadiusFor(b) + arrowLen);
-    const angle = Math.atan2(dy, dx);
-    ctx.beginPath();
-    ctx.moveTo(tipX, tipY);
-    ctx.lineTo(tipX - arrowLen * Math.cos(angle - Math.PI / 6), tipY - arrowLen * Math.sin(angle - Math.PI / 6));
-    ctx.lineTo(tipX - arrowLen * Math.cos(angle + Math.PI / 6), tipY - arrowLen * Math.sin(angle + Math.PI / 6));
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(82,81,78,0.9)';
-    ctx.fill();
-  });
 }
 
 let resizeObserver: ResizeObserver | null = null;
