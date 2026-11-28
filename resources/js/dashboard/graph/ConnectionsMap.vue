@@ -532,7 +532,8 @@ async function decryptAlternatives(): Promise<void> {
 }
 
 async function onUnlocked(): Promise<void> {
-  if (!data.value) return;
+  // Also called once the graph has loaded, which can be before the vault is unlocked: nothing can be decrypted then.
+  if (!data.value || !vaultUnlocked.value) return;
   const edges = await buildRelationshipEdges(data.value.field_values, getRecordKey);
   if (!vaultUnlocked.value) return;
   relationshipEdges.value = edges;
