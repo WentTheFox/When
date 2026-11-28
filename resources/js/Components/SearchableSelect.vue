@@ -61,8 +61,10 @@ const query = ref('');
 const selected = computed(() => (props.multiple ? undefined : props.options.find((o) => o.value === model.value)));
 /** The button's label in multiple mode: the chosen names in list order, or the placeholder when none. */
 const chosenOptions = computed(() => props.options.filter((o) => chosen.value.includes(o.value)));
-const hasSwatches = computed(() => props.options.some((o) => o.swatch));
-const hasAvatars = computed(() => props.options.some((o) => o.avatar));
+/** Any row has a mark before its name (a color dot, a source badge or a picture); rows without one keep an empty cell so the names line up. */
+const hasLead = computed(() => props.options.some((o) => o.swatch || o.sourceIcon || o.avatar));
+/** A badge or picture is 1.5rem across; a lone color dot is only 0.75rem. */
+const hasWideLead = computed(() => props.options.some((o) => o.sourceIcon || o.avatar));
 const hasIcons = computed(() => props.options.some((o) => o.icon));
 const hasFlags = computed(() => props.options.some((o) => o.flag));
 const visible = computed(() => {
@@ -193,11 +195,12 @@ function pick(option: SelectOption | undefined): void {
               <span v-else-if="hasFlags" class="me-2 searchable-select-nobox" aria-hidden="true" />
               <AppIcon v-if="option.icon" :icon="option.icon" class="me-2" />
               <span v-else-if="hasIcons" class="me-2 searchable-select-nobox" aria-hidden="true" />
-              <SourceBadge v-if="option.sourceIcon" :icon-key="option.sourceIcon" :color-key="option.swatch" size="1.5rem" class="me-2" />
-              <SwatchDot v-else-if="option.swatch" :color-key="option.swatch" class="me-2" />
-              <span v-else-if="hasSwatches" class="me-2 searchable-select-noswatch" aria-hidden="true" />
-              <ConnectionAvatar v-if="option.avatar" :src="option.avatar" class="me-2" />
-              <span v-else-if="hasAvatars" class="me-2 searchable-select-noavatar" aria-hidden="true" />
+              <!-- One leading cell, whichever kind of mark the row has (a source's icon badge, a color dot or a connection's picture), so mixed lists line up. -->
+              <span v-if="hasLead" class="me-2 searchable-select-lead" :class="{ 'is-wide': hasWideLead }" aria-hidden="true">
+                <SourceBadge v-if="option.sourceIcon" :icon-key="option.sourceIcon" :color-key="option.swatch" size="1.5rem" />
+                <SwatchDot v-else-if="option.swatch" :color-key="option.swatch" />
+                <ConnectionAvatar v-else-if="option.avatar" :src="option.avatar" />
+              </span>
               <span class="flex-grow-1">{{ option.text }}</span>
               <AppIcon v-if="multiple && isChosen(option.value)" :icon="CheckIcon" class="ms-2" />
             </button>
@@ -230,14 +233,14 @@ function pick(option: SelectOption | undefined): void {
   width: 1.33em;
 }
 /* The same for rows without a color dot, so names line up. */
-.searchable-select-noavatar {
-  display: inline-block;
-  width: 1.5rem;
-  flex-shrink: 0;
-}
-.searchable-select-noswatch {
-  display: inline-block;
+.searchable-select-lead {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 0.75rem;
   flex-shrink: 0;
+}
+.searchable-select-lead.is-wide {
+  width: 1.5rem;
 }
 </style>
