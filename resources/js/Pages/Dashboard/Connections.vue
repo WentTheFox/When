@@ -217,7 +217,8 @@ const newConnectionError = ref('');
 const decryptedNames = ref<Record<string, string>>({});
 // Everything below keeps the lists' stored order (see listOrder.ts): names finishing their decryption must not re-sort anything.
 const connectionOptions = computed(() =>
-  connections.value.map((c) => ({ id: c.id, label: decryptedNames.value[c.id] ?? '', avatar: avatarOf(c) })),
+  // `keywords`: the connection's other names, so a picker finds it by them just like the connection list does.
+  connections.value.map((c) => ({ id: c.id, label: decryptedNames.value[c.id] ?? '', avatar: avatarOf(c), keywords: alternativeNames.value[c.id] ?? [] })),
 );
 
 /**
@@ -318,6 +319,12 @@ function initialIdFor(tab: PageTabName, list: { id: string }[]): string | null {
 const pageTab = ref<string>(PAGE_TABS[initialHash.tab]);
 const selectedConnectionId = ref<string | null>(initialIdFor('connections', props.connections));
 const selectedSourceId = ref<string | null>(initialIdFor('sources', props.sources));
+
+/** Opens a source on the Sources tab (from an introducer field on a connection's card). */
+function openSourceTab(id: string): void {
+  selectedSourceId.value = id;
+  pageTab.value = PAGE_TABS.sources;
+}
 const selectedCategoryId = ref<string | null>(initialIdFor('categories', props.categories));
 const selectedDefinitionId = ref<string | null>(initialIdFor('attributes', props.attributeDefinitions));
 const selectedConnection = computed(() => connections.value.find((c) => c.id === selectedConnectionId.value) ?? null);
@@ -2226,6 +2233,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                 @deleted="onConnectionDeleted"
                 @peers-updated="onPeersUpdated"
                 @open-connection="selectedConnectionId = $event"
+                @open-source="openSourceTab"
               />
             </LockedOverlay>
             <p v-else class="text-muted">Select a connection on the left to view or edit it.</p>

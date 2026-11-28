@@ -85,7 +85,7 @@ const props = defineProps<{
   connection: ConnectionRow;
   sources: { id: string; label: string; color_key?: string | null; icon?: string | null }[];
   attributeDefinitions: { id: string; label: string; type: string; options: string[] }[];
-  connectionOptions: { id: string; label: string; avatar?: string | null }[];
+  connectionOptions: { id: string; label: string; avatar?: string | null; keywords?: string[] }[];
   /** Another connection's stored ciphertext for a relationship field (null = none), so a save can rewrite its side too. */
   peerCiphertext?: (connectionId: string, definitionId: string) => string | null;
   /** Connections whose introducer fields list this one: shown, locked, in the introduced-field below. */
@@ -113,6 +113,8 @@ const emit = defineEmits<{
   deleted: [string];
   /** Open another connection's card (its id), e.g. from a relationship field. */
   openConnection: [string];
+  /** Open a source on the Sources tab (its id), e.g. from an introducer field. */
+  openSource: [string];
   /** A save also rewrote these connections' sides of relationship fields; the page keeps its copy current. */
   peersUpdated: [PeerUpdate[]];
   vrchatSynced: [VrchatSummary];
@@ -161,9 +163,14 @@ const isLockedEntry = (definitionId: string, id: string) => definitionId === pro
 
 /** What an introducer field can point at: any other connection, or any source. */
 const introducerTargets = computed(() => [
-  ...relatableConnections.value.map((c) => ({ id: c.id, label: c.label, avatar: c.avatar ?? null, sourceIcon: null as string | null, swatch: null as string | null | undefined })),
-  ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, sourceIcon: s.icon ?? null, swatch: s.color_key })),
+  ...relatableConnections.value.map((c) => ({ id: c.id, label: c.label, avatar: c.avatar ?? null, keywords: c.keywords ?? [], sourceIcon: null as string | null, swatch: null as string | null | undefined })),
+  ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, keywords: [] as string[], sourceIcon: s.icon ?? null, swatch: s.color_key })),
 ]);
+
+/** Whether an introducer entry is a source (opened on the Sources tab) rather than a connection. */
+function isSourceTarget(id: string): boolean {
+  return props.sources.some((s) => s.id === id);
+}
 
 function introducerTarget(id: string) {
   return introducerTargets.value.find((t) => t.id === id) ?? null;
@@ -229,7 +236,7 @@ function onShareLinkChanged(shareLink: ShareLinkInfo | null): void {
 }
 
 /** Switches the page to the other connection's card; asks first if this one has unsaved edits, since they'd be dropped. */
-async function openRelationship(edge: { otherId: string; otherName: string }): Promise<void> {
+async function openRelationship(edge: { otherId: string; otherName: string; source?: boolean }): Promise<void> {
   if (
     isDirty.value &&
     !(await requestConfirm({
@@ -242,7 +249,8 @@ async function openRelationship(edge: { otherId: string; otherName: string }): P
     return;
   }
 
-  emit('openConnection', edge.otherId);
+  if (edge.source) emit('openSource', edge.otherId);
+  else emit('openConnection', edge.otherId);
 }
 
 /** Everything the owner can edit on this card, as one comparable string. */
@@ -716,7 +724,7 @@ async function remove(): Promise<void> {
       <SearchableSelect
         v-else-if="definition.type === 'connection'"
         v-bind="fieldBinding(definition.id)"
-        :options="[{ value: '', text: '(none)' }, ...relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar }))]"
+        :options="[{ value: '', text: '(none)' }, ...relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords }))]"
         :disabled="!decrypted"
       />
       <div v-else-if="definition.type === 'relationship'">
@@ -725,7 +733,7 @@ async function remove(): Promise<void> {
           multiple
           placeholder="Add a connection…"
           :aria-label="`Connections for ${definition.label}`"
-          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, disabled: isLockedEntry(definition.id, c.id) }))"
+          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords, disabled: isLockedEntry(definition.id, c.id) }))"
           :disabled="!decrypted"
         />
         <ul v-if="shownRelationIds(definition.id).length" class="list-unstyled mt-2 mb-0">
@@ -755,7 +763,7 @@ async function remove(): Promise<void> {
           multiple
           placeholder="Add a connection or source…"
           :aria-label="`Connections and sources for ${definition.label}`"
-          :options="introducerTargets.map((t) => ({ value: t.id, text: t.label, avatar: t.avatar, sourceIcon: t.sourceIcon, swatch: t.swatch }))"
+          :options="introducerTargets.map((t) => ({ value: t.id, text: t.label, avatar: t.avatar, keywords: t.keywords, sourceIcon: t.sourceIcon, swatch: t.swatch }))"
           :disabled="!decrypted"
         />
         <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">
@@ -764,6 +772,16 @@ async function remove(): Promise<void> {
             <SourceBadge v-if="introducerTarget(id)?.sourceIcon" :icon-key="introducerTarget(id)?.sourceIcon ?? ''" :color-key="introducerTarget(id)?.swatch ?? null" size="1.5rem" />
             <ConnectionAvatar v-else :src="introducerTarget(id)?.avatar ?? null" />
             <span>{{ introducerTarget(id)?.label ?? '?' }}</span>
+            <BButton
+              v-if="introducerTarget(id)"
+              size="sm"
+              variant="outline-secondary"
+              :aria-label="`Open ${introducerTarget(id)?.label}`"
+              :title="`Open ${introducerTarget(id)?.label}`"
+              @click="openRelationship({ otherId: id, otherName: introducerTarget(id)?.label ?? '', source: isSourceTarget(id) })"
+            >
+              <AppIcon :icon="ArrowRightIcon" /> Open
+            </BButton>
           </li>
         </ul>
         <div class="form-text">End-to-end encrypted. One way: this connection led to meeting or discovering these; nothing is added on their side. Shown as arrows on the map.</div>

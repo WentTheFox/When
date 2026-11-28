@@ -38,7 +38,7 @@ const props = withDefaults(defineProps<{
   sources: SourceOption[];
   categories: CategoryOption[];
   /** The connections a source's introducers can be picked from. */
-  connectionOptions?: { id: string; label: string; avatar?: string | null }[];
+  connectionOptions?: { id: string; label: string; avatar?: string | null; keywords?: string[] }[];
   /** Who introduced each source (source id to connection ids), from the connections' primary introducer field. */
   introducers?: Record<string, string[]>;
   /** False until a primary introducer field is chosen in Settings. */
@@ -186,7 +186,7 @@ async function remove(): Promise<void> {
               multiple
               placeholder="Add a connection…"
               aria-label="Connections that introduced you to this source"
-              :options="connectionOptions.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar }))"
+              :options="connectionOptions.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords }))"
               :disabled="pending"
             />
             <div class="form-text">Kept in each connection's “{{ introducersLabel || 'introducer' }}” field, so the two stay in step.</div>
