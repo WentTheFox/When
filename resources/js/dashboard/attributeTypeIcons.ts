@@ -16,6 +16,7 @@ import {
   ToggleLeftIcon,
   TypeIcon,
   UserIcon,
+  UserPlusIcon,
   UsersIcon,
   type LucideIcon,
 } from '@lucide/vue';
@@ -37,6 +38,7 @@ export const ATTRIBUTE_TYPE_ICONS: Record<string, LucideIcon> = {
   phone: PhoneIcon,
   connection: UserIcon,
   relationship: UsersIcon,
+  introducer: UserPlusIcon,
   identifier: FingerprintIcon,
   identifier_list: ListChecksIcon,
   boolean: ToggleLeftIcon,

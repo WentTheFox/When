@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
 import { computed, ref, watch } from 'vue';
+import SearchableSelect from '../Components/SearchableSelect.vue';
 import EncryptedInput from '../Components/EncryptedInput.vue';
 import EncryptedText from '../Components/EncryptedText.vue';
 import SourceBadge from '../Components/SourceBadge.vue';
@@ -33,8 +34,19 @@ interface CategoryOption {
   icon?: string | null;
 }
 
-const props = defineProps<{ sources: SourceOption[]; categories: CategoryOption[] }>();
-const emit = defineEmits<{ add: [string]; update: [string, string, string | null, string | null, string | null]; remove: [string] }>();
+const props = withDefaults(defineProps<{
+  sources: SourceOption[];
+  categories: CategoryOption[];
+  /** The connections a source's introducers can be picked from. */
+  connectionOptions?: { id: string; label: string; avatar?: string | null }[];
+  /** Who introduced each source (source id to connection ids), from the connections' primary introducer field. */
+  introducers?: Record<string, string[]>;
+  /** False until a primary introducer field is chosen in Settings. */
+  introducersEnabled?: boolean;
+  /** The name of the primary introducer field, named in the help text ('' until it has been decrypted). */
+  introducersLabel?: string;
+}>(), { connectionOptions: () => [], introducers: () => ({}), introducersEnabled: false, introducersLabel: '' });
+const emit = defineEmits<{ add: [string]; update: [string, string, string | null, string | null, string | null, string[] | null]; remove: [string] }>();
 
 /** What a source shows before its name: its own icon/color, else its category's. */
 function lookOf(source: SourceOption) {
@@ -49,6 +61,8 @@ const editCategoryId = ref<string | null>(null);
 /** The open source's own overrides; null means "use the category's". */
 const editIcon = ref<string | null>(null);
 const editColorKey = ref<string | null>(null);
+/** The connections that introduced the open source. */
+const editIntroducers = ref<string[]>([]);
 const theme = useResolvedTheme();
 /** What the open source shows right now (its overrides over its category's), for the preview and the picker tint. */
 const editLook = computed(() => sourceLook({ category_id: editCategoryId.value, icon: editIcon.value, color_key: editColorKey.value }, props.categories));
@@ -88,11 +102,14 @@ watch(selected, (current) => {
   editCategoryId.value = current?.category_id ?? null;
   editIcon.value = current?.icon ?? null;
   editColorKey.value = current?.color_key ?? null;
+  editIntroducers.value = [...(props.introducers[current?.id ?? ''] ?? [])];
 }, { immediate: true, deep: true });
+// The list arrives (or changes) after the connections decrypt.
+watch(() => props.introducers, () => { editIntroducers.value = [...(props.introducers[selectedId.value ?? ''] ?? [])]; }, { deep: true });
 
 function save(): void {
   if (!selectedId.value || !editName.value || pending.value) return;
-  emit('update', selectedId.value, editName.value, editCategoryId.value, editIcon.value, editColorKey.value);
+  emit('update', selectedId.value, editName.value, editCategoryId.value, editIcon.value, editColorKey.value, props.introducersEnabled ? editIntroducers.value : null);
 }
 
 async function remove(): Promise<void> {
@@ -162,6 +179,17 @@ async function remove(): Promise<void> {
               <BButton v-if="editColorKey" size="sm" variant="outline-secondary" :disabled="pending" @click="editColorKey = null">Use category's color</BButton>
               <span v-else class="small text-muted">{{ editLook.color_key ? "From the category" : "No color" }}</span>
             </div>
+          </BFormGroup>
+          <BFormGroup v-if="introducersEnabled" label="Introduced to by" class="mb-3">
+            <SearchableSelect
+              v-model="editIntroducers"
+              multiple
+              placeholder="Add a connection…"
+              aria-label="Connections that introduced you to this source"
+              :options="connectionOptions.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar }))"
+              :disabled="pending"
+            />
+            <div class="form-text">Kept in each connection's “{{ introducersLabel || 'introducer' }}” field, so the two stay in step.</div>
           </BFormGroup>
           <BButton size="sm" variant="primary" :disabled="pending" @click="save">Save</BButton>
           <BButton size="sm" variant="outline-danger" class="ms-2" :disabled="pending" @click="remove">Delete</BButton>

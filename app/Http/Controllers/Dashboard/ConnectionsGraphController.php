@@ -28,7 +28,9 @@ class ConnectionsGraphController extends Controller
         // Connection-to-connection edges are E2EE now (relationship fields hold the related ids under each
         // connection's own key), so the server cannot draw them: it hands over the ciphertext of the fields
         // the owner chose for the graph and the browser decrypts and draws the undirected edges.
-        $types = $user->graphFields()->pluck('connection_attribute_definitions.type', 'connection_attribute_definitions.id');
+        // Introducer fields (one-way, to connections and sources) are always drawn, so every one of them is handed over too.
+        $types = $user->graphFields()->pluck('connection_attribute_definitions.type', 'connection_attribute_definitions.id')
+            ->union($user->connectionAttributeDefinitions()->where('type', 'introducer')->pluck('type', 'id'));
         $fieldValues = ConnectionAttributeValue::whereIn('attribute_definition_id', $types->keys())
             ->whereIn('connection_id', $user->connections()->select('id'))
             ->whereNotNull('value_ciphertext')

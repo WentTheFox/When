@@ -42,6 +42,7 @@ final class CustomFieldTypeFixtures
             'identifier_list' => ['label' => 'Highlight words', 'kind' => 'text', 'input' => "alpha\nbeta", 'expect' => "alpha\nbeta"],
             'boolean' => ['label' => 'Bypass DND', 'kind' => 'radio', 'input' => 'Yes', 'expect' => 'Yes'],
             'connection' => ['label' => 'Introduced by', 'kind' => 'pick', 'input' => 1, 'expect' => '!(none)'],
+            'introducer' => ['label' => 'Introduced', 'kind' => 'pickn', 'input' => 2, 'expect' => '!Add a connection or source…'],
             'relationship' => ['label' => 'Friends', 'kind' => 'pickn', 'input' => 2, 'expect' => '!Add a connection…'],
         ];
     }

@@ -212,6 +212,14 @@ use Illuminate\Support\Facades\Crypt;
  * @method static Builder<static>|User whereTelegramSyncedAt($value)
  * @method static Builder<static>|User whereTelegramUserIdDefinitionId($value)
  *
+ * @property string|null $introduced_by_definition_id
+ *
+ * @method static Builder<static>|User whereIntroducedByDefinitionId($value)
+ *
+ * @property string|null $primary_introducer_definition_id
+ *
+ * @method static Builder<static>|User wherePrimaryIntroducerDefinitionId($value)
+ *
  * @mixin \Eloquent
  */
 class User extends Authenticatable
@@ -240,6 +248,8 @@ class User extends Authenticatable
         'bypass_dnd_definition_id',
         'notes_field_definition_id',
         'alternative_names_definition_id',
+        'introduced_by_definition_id',
+        'primary_introducer_definition_id',
         'vrchat_user_id_definition_id',
         'discord_user_id_definition_id',
         'telegram_user_id_definition_id',

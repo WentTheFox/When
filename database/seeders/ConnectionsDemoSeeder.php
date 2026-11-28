@@ -115,6 +115,7 @@ class ConnectionsDemoSeeder extends Seeder
             VisitorFieldsBackfill::forUser($user);
             $this->bindFeatures($user, $definitions, $sources);
             $this->seedDiscord($user, $definitions, $connections);
+            $this->createIntroductions($connections, $sources, $definitions);
             $this->storeKeyRing($user);
         });
 
@@ -250,6 +251,8 @@ class ConnectionsDemoSeeder extends Seeder
             'friends' => ['Friends', 'relationship', null],
             'family' => ['Family', 'relationship', null],
             'taken_by' => ['Taken by', 'relationship', null],
+            // One-way: the connections and sources this connection led to (see createIntroductions).
+            'introduced' => ['Introduced', 'introducer', null],
             'handle' => ['Handle', 'identifier', null],
             'highlight' => ['Highlight words', 'identifier_list', null],
             'alt_names' => ['Other names', 'identifier_list', null],
@@ -566,6 +569,54 @@ class ConnectionsDemoSeeder extends Seeder
         }
     }
 
+    /**
+     * One-way "introducer" values: a few connections that led to meeting other connections and to discovering sources.
+     * Last in the run so it does not shift the random draws of the steps before it.
+     *
+     * @param  list<Connection>  $connections
+     * @param  list<ConnectionSource>  $sources
+     * @param  array<string, ConnectionAttributeDefinition>  $d
+     */
+    private function createIntroductions(array $connections, array $sources, array $d): void
+    {
+        $faker = fake();
+
+        foreach ($faker->randomElements(array_keys($connections), min(6, count($connections))) as $index) {
+            $targets = [];
+            foreach ($faker->randomElements(array_keys($connections), 2) as $other) {
+                if ($other !== $index) {
+                    $targets[] = (string) $connections[$other]->id;
+                }
+            }
+            if ($sources !== []) {
+                $targets[] = (string) $faker->randomElement($sources)->id;
+            }
+
+            ConnectionAttributeValue::create([
+                'connection_id' => $connections[$index]->id,
+                'attribute_definition_id' => $d['introduced']->id,
+                'value_ciphertext' => $this->encryptFor($connections[$index]->id, $this->paddedList($targets)),
+            ]);
+
+            // The receiving side is stored too, one way, in the first network-graph relationship field (friends): the app does the same on save.
+            foreach ($connections as $target) {
+                if (! in_array((string) $target->id, $targets, true)) {
+                    continue;
+                }
+
+                $row = ConnectionAttributeValue::where('connection_id', $target->id)->where('attribute_definition_id', $d['friends']->id)->first();
+                $entries = $row?->value_ciphertext
+                    ? array_values(array_filter(explode("\n", AesGcm::decrypt($this->keyRing[$target->id], $row->value_ciphertext))))
+                    : [];
+                $entries = array_values(array_unique([...$entries, (string) $connections[$index]->id]));
+                ConnectionAttributeValue::updateOrCreate(
+                    ['connection_id' => $target->id, 'attribute_definition_id' => $d['friends']->id],
+                    ['value_ciphertext' => $this->encryptFor($target->id, $this->paddedList($entries))],
+                );
+            }
+        }
+    }
+
     /** @param list<Connection> $connections */
     private function createShareLinks(User $user, array $connections): void
     {
@@ -603,6 +654,8 @@ class ConnectionsDemoSeeder extends Seeder
             'notes_field_definition_id' => $d['notes']->id,
             'highlight_identifier_definition_id' => $d['highlight']->id,
             'alternative_names_definition_id' => $d['alt_names']->id,
+            'introduced_by_definition_id' => $d['friends']->id,
+            'primary_introducer_definition_id' => $d['introduced']->id,
             'bypass_dnd_definition_id' => $d['bypass_dnd']->id,
             'vrchat_user_id_definition_id' => $d['vrchat_id']->id,
             'discord_user_id_definition_id' => $d['discord_id']->id,

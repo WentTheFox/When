@@ -117,6 +117,8 @@ class SettingsController extends Controller
                 'highlight_identifier_definition_id' => $user->highlight_identifier_definition_id,
                 'bypass_dnd_definition_id' => $user->bypass_dnd_definition_id,
                 'alternative_names_definition_id' => $user->alternative_names_definition_id,
+                'introduced_by_definition_id' => $user->introduced_by_definition_id,
+                'primary_introducer_definition_id' => $user->primary_introducer_definition_id,
                 'graph_field_ids' => $user->graphFields()->pluck('connection_attribute_definitions.id'),
                 'availability' => $user->weeklyAvailability(),
             ],
@@ -177,6 +179,12 @@ class SettingsController extends Controller
             // Other-names candidates: identifier lists, lists and multi-line fields. Labels are E2EE like the rest.
             'alternativeNamesDefinitions' => $user->connectionAttributeDefinitions()
                 ->whereIn('type', FieldFeatures::BINDINGS['alternative_names']['types'])
+                ->get(['id', 'label_ciphertext', 'type']),
+            'introducedByDefinitions' => $user->connectionAttributeDefinitions()
+                ->whereIn('type', FieldFeatures::BINDINGS['introduced_by']['types'])
+                ->get(['id', 'label_ciphertext', 'type']),
+            'primaryIntroducerDefinitions' => $user->connectionAttributeDefinitions()
+                ->whereIn('type', FieldFeatures::BINDINGS['primary_introducer']['types'])
                 ->get(['id', 'label_ciphertext', 'type']),
             'graphFieldDefinitions' => $user->connectionAttributeDefinitions()
                 ->whereIn('type', FieldFeatures::BINDINGS['network_graph']['types'])
@@ -241,7 +249,7 @@ class SettingsController extends Controller
         'free_icon_key', 'busy_icon_key', 'public_icon_key',
         'sleep_icon_key', 'highlight_icon_key', 'now_color_key',
         'highlight_identifier_definition_id', 'bypass_dnd_definition_id',
-        'alternative_names_definition_id',
+        'alternative_names_definition_id', 'introduced_by_definition_id', 'primary_introducer_definition_id',
     ];
 
     public function update(UpdateSettingsRequest $request): RedirectResponse

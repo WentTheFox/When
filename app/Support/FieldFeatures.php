@@ -50,6 +50,22 @@ final class FieldFeatures
             'user_column' => 'id',
             'label' => 'Alternative names',
         ],
+        // Where a connection lists whoever introduced it: one relationship field, kept in step from the introducer's side.
+        'introduced_by' => [
+            'table' => 'users',
+            'column' => 'introduced_by_definition_id',
+            'types' => ['relationship'],
+            'user_column' => 'id',
+            'label' => 'Introduced by',
+        ],
+        // The introducer field a source's "introduced to by" connections are written to and read from.
+        'primary_introducer' => [
+            'table' => 'users',
+            'column' => 'primary_introducer_definition_id',
+            'types' => ['introducer'],
+            'user_column' => 'id',
+            'label' => 'Primary introducer',
+        ],
         'vrchat_user_id' => [
             'table' => 'users',
             'column' => 'vrchat_user_id_definition_id',

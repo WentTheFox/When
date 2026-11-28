@@ -144,6 +144,18 @@ describe('ConnectionCard', () => {
     expect(html.indexOf('>Friends<')).toBeLessThan(html.indexOf('>Save<'));
   });
 
+  it('lists who introduced the connection in the introduced-field, marked as automatic', async () => {
+    const html = await render({
+      ...withStoredValues([{ id: 'd-friends', label: 'Friends', type: 'relationship', options: [] }]),
+      connectionOptions: [{ id: 'alice', label: 'Alice' }],
+      introducedBy: ['alice'],
+      introducedFieldId: 'd-friends',
+    });
+
+    expect(html).toContain('Alice');
+    expect(html).toContain('Introduced you to this connection');
+  });
+
   it('offers a relationship field in the "add a custom field" picker like any other field', async () => {
     const html = await render({ attributeDefinitions: [{ id: 'd-family', label: 'Family', type: 'relationship', options: [] }] });
     expect(html).toContain('Add a custom field…');

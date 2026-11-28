@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\Dashboard;
 
 use App\Http\Controllers\Controller;
+use App\Models\ConnectionAttributeValue;
+use App\Models\User;
 use App\Support\ColorSwatchKey;
 use App\Support\SortOrder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * name_ciphertext and icon_ciphertext are client-vault E2EE (§0.1) — see ConnectionController's doc comment.
@@ -38,17 +43,68 @@ class ConnectionSourceController extends Controller
 
     public function update(Request $request, string $source): JsonResponse
     {
+        $userId = $request->user()->id;
         $data = $request->validate([
             'category_id' => ['nullable', 'uuid', Rule::exists('connection_source_categories', 'id')->where('user_id', $request->user()->id)],
             'name_ciphertext' => ['required', 'string'],
             'icon_ciphertext' => ['nullable', 'string'],
             // Null: use the category's color.
             'color_key' => ['nullable', Rule::enum(ColorSwatchKey::class)],
+            // Who introduced this source: each entry is one connection's value in the primary introducer field (E2EE under
+            // that connection's own key, null removes it). base_ciphertext is the value as the browser last saw it.
+            'mirror_values' => ['nullable', 'array', 'max:500'],
+            'mirror_values.*.connection_id' => ['required', 'uuid', Rule::exists('connections', 'id')->where('user_id', $userId)],
+            'mirror_values.*.attribute_definition_id' => ['required', 'uuid', Rule::exists('connection_attribute_definitions', 'id')->where('user_id', $userId)],
+            'mirror_values.*.value_ciphertext' => ['present', 'nullable', 'string'],
+            'mirror_values.*.base_ciphertext' => ['present', 'nullable', 'string'],
         ]);
 
-        $request->user()->connectionSources()->where('id', $source)->firstOrFail()->update($data);
+        $record = $request->user()->connectionSources()->where('id', $source)->firstOrFail();
+
+        DB::transaction(function () use ($record, $data, $request) {
+            $record->update(Arr::except($data, ['mirror_values']));
+            $this->applyIntroducerValues($request->user(), $data['mirror_values'] ?? []);
+        });
 
         return response()->json(['status' => 'ok']);
+    }
+
+    /**
+     * Writes the introducer-field values the browser rewrote (it lists or drops this source). Everything is E2EE, so
+     * the server only checks ownership, that the field really is an introducer field, and that nobody changed the
+     * value since the browser read it (409 and the whole save rolls back, the browser reloads and retries).
+     *
+     * @param  array<int, array<string, mixed>>  $mirrors
+     */
+    private function applyIntroducerValues(User $user, array $mirrors): void
+    {
+        $types = $user->connectionAttributeDefinitions()->whereIn('id', array_column($mirrors, 'attribute_definition_id'))->pluck('type', 'id');
+
+        foreach ($mirrors as $i => $mirror) {
+            if (($types[$mirror['attribute_definition_id']] ?? null) !== 'introducer') {
+                throw ValidationException::withMessages(["mirror_values.$i.attribute_definition_id" => 'Only an introducer field can be written here.']);
+            }
+
+            $row = ConnectionAttributeValue::where('connection_id', $mirror['connection_id'])
+                ->where('attribute_definition_id', $mirror['attribute_definition_id'])
+                ->lockForUpdate()
+                ->first();
+
+            if (($row?->value_ciphertext) !== $mirror['base_ciphertext']) {
+                abort(409, 'A connection changed since it was loaded.');
+            }
+
+            if ($mirror['value_ciphertext'] === null) {
+                $row?->delete();
+
+                continue;
+            }
+
+            ConnectionAttributeValue::updateOrCreate(
+                ['connection_id' => $mirror['connection_id'], 'attribute_definition_id' => $mirror['attribute_definition_id']],
+                ['value_ciphertext' => $mirror['value_ciphertext'], 'identifier_value' => null, 'identifier_list_value' => null, 'boolean_value' => null],
+            );
+        }
     }
 
     public function destroy(Request $request, string $source): JsonResponse

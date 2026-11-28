@@ -117,6 +117,8 @@ class AccountExportService
                 'highlight_identifier_definition_id' => $user->highlight_identifier_definition_id,
                 'bypass_dnd_definition_id' => $user->bypass_dnd_definition_id,
                 'alternative_names_definition_id' => $user->alternative_names_definition_id,
+                'introduced_by_definition_id' => $user->introduced_by_definition_id,
+                'primary_introducer_definition_id' => $user->primary_introducer_definition_id,
                 'vrchat_user_id_definition_id' => $user->vrchat_user_id_definition_id,
                 'discord_user_id_definition_id' => $user->discord_user_id_definition_id,
                 'telegram_user_id_definition_id' => $user->telegram_user_id_definition_id,

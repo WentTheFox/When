@@ -103,6 +103,20 @@ class ConnectionsGraphTest extends TestCase
         $this->assertNull($nodes->firstWhere('id', (string) $plain->id)['icon_key_id']);
     }
 
+    public function test_introducer_fields_are_always_handed_over_without_being_bound_to_the_graph(): void
+    {
+        $owner = User::factory()->create();
+        $a = Connection::create(['id' => Str::uuid(), 'user_id' => $owner->id, 'name_ciphertext' => 'x']);
+        $field = $owner->connectionAttributeDefinitions()->create(['id' => (string) Str::uuid(), 'label_ciphertext' => 'l', 'type' => 'introducer', 'sort_order' => 1]);
+        ConnectionAttributeValue::create(['connection_id' => $a->id, 'attribute_definition_id' => $field->id, 'value_ciphertext' => 'blob']);
+
+        $values = $this->actingAs($owner)->getJson('/dashboard/connections/graph')->assertOk()->json('field_values');
+
+        $this->assertCount(1, $values);
+        $this->assertSame('introducer', $values[0]['type']);
+        $this->assertSame('blob', $values[0]['value_ciphertext']);
+    }
+
     public function test_connection_edges_are_never_computed_server_side_only_bound_field_ciphertext_is_handed_over(): void
     {
         $owner = User::factory()->create();

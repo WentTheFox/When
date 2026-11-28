@@ -23,7 +23,7 @@ import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
 import { layoutGraph, radialLayout } from './layout';
 import { focusSubgraph } from './neighbourhood';
-import { buildRelationshipEdges } from './relationshipEdges';
+import { buildIntroducerEdges, buildRelationshipEdges } from './relationshipEdges';
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
 import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewport';
 
@@ -44,6 +44,8 @@ const props = defineProps<{
 /** Scales (world units to pixels) from which names, then pictures, are drawn. */
 const LABEL_SCALE = 1.5;
 const AVATAR_SCALE = 3;
+/** Introducer lines and arrowheads: a brighter, solid gray than the ordinary links so they read as a different kind. */
+const INTRODUCER_COLOR = { dark: '#e6e5e1', light: '#a3a19b' };
 
 const container = ref<HTMLDivElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -185,6 +187,7 @@ const tooltip = computed(() => {
     title: nameOf(node.id) || (node.type === 'source' ? 'Source' : 'Connection (vault locked)'),
     kind: node.type === 'source' ? 'Source' : 'Connection',
     via: node.type === 'connection' ? sourcesOf(node.id) : [],
+    led: allEdges.value.filter((e) => e.kind === 'introducer' && e.from === node.id).map((e) => nameOf(e.to)).filter(Boolean),
     links,
     picture: node.type === 'connection' ? pictureOf(node.id) : null,
     sourceIcon: node.type === 'source' ? iconOf(node.id) : null,
@@ -256,9 +259,29 @@ function draw(): void {
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : 'rgba(137,135,129,0.45)';
+    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' ? INTRODUCER_COLOR[dark ? 'dark' : 'light'] : 'rgba(137,135,129,0.45)';
     ctx.lineWidth = highlighted ? 2 : Math.max(0.75, Math.min(2, view.scale * 0.6));
     ctx.stroke();
+  });
+
+  // Introducer edges are one-way: an arrowhead just short of the node they point at.
+  const arrowColor = INTRODUCER_COLOR[dark ? 'dark' : 'light'];
+  const targetOf = new Map(active.value.nodes.map((n) => [n.id, n]));
+  active.value.edges.forEach((e) => {
+    if (e.kind !== 'introducer') return;
+    const a = screen(e.from); const b = screen(e.to); const target = targetOf.get(e.to);
+    if (!a || !b || !target) return;
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    const len = Math.max(7, Math.min(14, 7 * Math.pow(view.scale, 0.5)));
+    const gap = radiusOf(target) + (trail.value.includes(target.id) ? 4 : 2);
+    const tipX = b.x - Math.cos(angle) * gap; const tipY = b.y - Math.sin(angle) * gap;
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - len * Math.cos(angle - Math.PI / 7), tipY - len * Math.sin(angle - Math.PI / 7));
+    ctx.lineTo(tipX - len * Math.cos(angle + Math.PI / 7), tipY - len * Math.sin(angle + Math.PI / 7));
+    ctx.closePath();
+    ctx.fillStyle = arrowColor;
+    ctx.fill();
   });
 
   const showLabels = view.scale >= LABEL_SCALE;
@@ -534,7 +557,10 @@ async function decryptAlternatives(): Promise<void> {
 async function onUnlocked(): Promise<void> {
   // Also called once the graph has loaded, which can be before the vault is unlocked: nothing can be decrypted then.
   if (!data.value || !vaultUnlocked.value) return;
-  const edges = await buildRelationshipEdges(data.value.field_values, getRecordKey);
+  const edges = [
+    ...(await buildRelationshipEdges(data.value.field_values, getRecordKey)),
+    ...(await buildIntroducerEdges(data.value.field_values, getRecordKey)),
+  ];
   if (!vaultUnlocked.value) return;
   relationshipEdges.value = edges;
   await decryptNames();
@@ -679,6 +705,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
           <div class="fw-semibold">{{ tooltip.title }}</div>
           <div class="small text-muted">{{ tooltip.kind }} · {{ tooltip.links }} {{ tooltip.links === 1 ? 'link' : 'links' }}</div>
           <div v-if="tooltip.via.length" class="small">Met via {{ tooltip.via.join(', ') }}</div>
+          <div v-if="tooltip.led.length" class="small">Led to {{ tooltip.led.join(', ') }}</div>
           <div class="small text-muted">Click to focus</div>
         </div>
       </div>

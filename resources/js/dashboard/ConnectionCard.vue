@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArchiveIcon, ArrowRightIcon, ArchiveRestoreIcon, ExternalLinkIcon, Trash2Icon } from '@lucide/vue';
+import { ArchiveIcon, ArrowRightIcon, ArchiveRestoreIcon, ExternalLinkIcon, Trash2Icon, UserPlusIcon } from '@lucide/vue';
 import AppIcon from '../Components/AppIcon.vue';
 import axios from 'axios';
 import {
@@ -22,6 +22,7 @@ import EncryptedInput from '../Components/EncryptedInput.vue';
 import RadioChoices from '../Components/RadioChoices.vue';
 import EncryptedText from '../Components/EncryptedText.vue';
 import ConnectionSharing, { type ShareLinkInfo } from './ConnectionSharing.vue';
+import SourceBadge from '../Components/SourceBadge.vue';
 import ConnectionAvatar from '../Components/ConnectionAvatar.vue';
 import { identityOptions, NO_IDENTITY } from './connectionIdentity';
 import ConnectionDiscord from './ConnectionDiscord.vue';
@@ -87,6 +88,10 @@ const props = defineProps<{
   connectionOptions: { id: string; label: string; avatar?: string | null }[];
   /** Another connection's stored ciphertext for a relationship field (null = none), so a save can rewrite its side too. */
   peerCiphertext?: (connectionId: string, definitionId: string) => string | null;
+  /** Connections whose introducer fields list this one: shown, locked, in the introduced-field below. */
+  introducedBy?: string[];
+  /** The relationship field the introducers are listed in automatically. */
+  introducedFieldId?: string | null;
   /** Linked VRChat accounts with cached profile and time together (§0.2 tier, not E2EE). */
   vrchatProfiles?: VrchatProfile[];
   vrchatSyncedAt?: string | null;
@@ -140,6 +145,28 @@ const sortedSources = computed(() => props.sources);
 
 function otherConnectionName(id: string): string {
   return props.connectionOptions.find((c) => c.id === id)?.label ?? '?';
+}
+
+/** Introducers shown in the introduced-field: automatic, so they can't be removed here. Only ones that still exist. */
+const lockedIntroducers = computed(() => new Set((props.introducedBy ?? []).filter((id) => id !== props.connection.id && connectionRefLabel(id) !== null)));
+
+/** The entries a relationship field shows: its own, plus (in the introduced-field only) any introducer not stored yet, so it saves with the next change. */
+function shownRelationIds(definitionId: string): string[] {
+  const own = splitLines(editAttributeValues.value[definitionId]);
+
+  return definitionId === props.introducedFieldId ? [...new Set([...own, ...lockedIntroducers.value])] : own;
+}
+
+const isLockedEntry = (definitionId: string, id: string) => definitionId === props.introducedFieldId && lockedIntroducers.value.has(id);
+
+/** What an introducer field can point at: any other connection, or any source. */
+const introducerTargets = computed(() => [
+  ...relatableConnections.value.map((c) => ({ id: c.id, label: c.label, avatar: c.avatar ?? null, sourceIcon: null as string | null, swatch: null as string | null | undefined })),
+  ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, sourceIcon: s.icon ?? null, swatch: s.color_key })),
+]);
+
+function introducerTarget(id: string) {
+  return introducerTargets.value.find((t) => t.id === id) ?? null;
 }
 
 /** Picker options for connection-type fields — every other connection, self excluded. */
@@ -253,7 +280,7 @@ async function decryptAll(): Promise<void> {
     name.value = await decryptString(key, props.connection.name_ciphertext);
 
     const values: Record<string, string> = {};
-    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'relationship').map((d) => d.id));
+    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'relationship' || d.type === 'introducer').map((d) => d.id));
     for (const attributeValue of props.connection.attribute_values) {
       // Lists are edited as one entry per line, so they ride in the same string map as every other value.
       // Booleans ride in the same string map as 'true'/'false' ('' = unset).
@@ -317,6 +344,9 @@ function populateEditForm(): void {
     if (definition.type === 'relationship' && value) {
       editAttributeValues.value[definition.id] = splitLines(value).filter((id) => connectionRefLabel(id) !== null).join('\n');
     }
+    if (definition.type === 'introducer' && value) {
+      editAttributeValues.value[definition.id] = splitLines(value).filter((id) => introducerTarget(id) !== null).join('\n');
+    }
   }
   populatedSnapshot = formSnapshot();
 }
@@ -349,7 +379,7 @@ watch(() => props.attributeDefinitions.map((d) => `${d.id}:${d.type}`).join(',')
 /** v-model for a relationship field's picker: the related connections' ids. */
 function relationshipBinding(definitionId: string) {
   return {
-    modelValue: splitLines(editAttributeValues.value[definitionId]),
+    modelValue: shownRelationIds(definitionId),
     'onUpdate:modelValue': (ids: string | string[]) => {
       editAttributeValues.value[definitionId] = (Array.isArray(ids) ? ids : [ids]).join('\n');
     },
@@ -398,6 +428,14 @@ function splitLines(value: string | undefined): string[] {
 
 const saveError = ref('');
 
+/** The connections this one introduces (every introducer field, sources left out) in the given field values. */
+function introduced(values: Record<string, string>): string[] {
+  return props.attributeDefinitions
+    .filter((d) => d.type === 'introducer')
+    .flatMap((d) => splitLines(values[d.id]))
+    .filter((id) => connectionRefLabel(id) !== null);
+}
+
 /**
  * Relationships are mirrored: whoever this save added to (or removed from) a relationship field gets this
  * connection added to (or removed from) the same field on their side. Their lists are E2EE under their own
@@ -407,11 +445,16 @@ async function mirrorRelationships(): Promise<(PeerUpdate & { base_ciphertext: s
   const mirrors: (PeerUpdate & { base_ciphertext: string | null })[] = [];
 
   for (const definition of props.attributeDefinitions.filter((d) => d.type === 'relationship')) {
-    const before = new Set(splitLines(attributeValues.value[definition.id]));
-    const after = new Set(splitLines(editAttributeValues.value[definition.id]).filter((id) => id !== props.connection.id));
-    const added = [...after].filter((id) => !before.has(id));
+    const isIntroducedField = definition.id === props.introducedFieldId;
+    // In the introduced-field, whoever this connection introduces gets this connection listed too, one way: on top
+    // of (not instead of) any mutual relationship, so a connection stays listed while either reason holds.
+    const before = new Set([...splitLines(attributeValues.value[definition.id]), ...(isIntroducedField ? introduced(attributeValues.value) : [])]);
+    const after = new Set([...splitLines(editAttributeValues.value[definition.id]), ...(isIntroducedField ? introduced(editAttributeValues.value) : [])].filter((id) => id !== props.connection.id));
+    // Introducers listed here are automatic: they were added from their side, and this must not list this connection back on theirs.
+    const skip = (id: string) => isIntroducedField && lockedIntroducers.value.has(id);
+    const added = [...after].filter((id) => !before.has(id) && !skip(id));
     // A connection that no longer exists has nothing to rewrite.
-    const removed = [...before].filter((id) => !after.has(id) && connectionRefLabel(id) !== null);
+    const removed = [...before].filter((id) => !after.has(id) && connectionRefLabel(id) !== null && !skip(id));
 
     for (const peerId of [...added, ...removed]) {
       const base = props.peerCiphertext?.(peerId, definition.id) ?? null;
@@ -472,7 +515,7 @@ async function save(): Promise<void> {
         values.push({ attribute_definition_id: definition.id, boolean_value: value === 'true' });
         continue;
       }
-      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'relationship') {
+      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'relationship' || definition.type === 'introducer') {
         // One ciphertext for the whole list, padded: the server learns neither the entries nor how many.
         const padded = paddedListText(value);
         if (padded !== '') values.push({ attribute_definition_id: definition.id, value_ciphertext: await encryptString(key, padded) });
@@ -682,13 +725,16 @@ async function remove(): Promise<void> {
           multiple
           placeholder="Add a connection…"
           :aria-label="`Connections for ${definition.label}`"
-          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar }))"
+          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, disabled: isLockedEntry(definition.id, c.id) }))"
           :disabled="!decrypted"
         />
-        <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">
-          <li v-for="id in splitLines(editAttributeValues[definition.id])" :key="id" class="d-flex align-items-center gap-2 mb-1">
+        <ul v-if="shownRelationIds(definition.id).length" class="list-unstyled mt-2 mb-0">
+          <li v-for="id in shownRelationIds(definition.id)" :key="id" class="d-flex align-items-center gap-2 mb-1">
             <ConnectionAvatar :src="connectionRefAvatar(id)" />
             <span>{{ connectionRefLabel(id) ?? '?' }}</span>
+            <span v-if="isLockedEntry(definition.id, id)" class="text-body-secondary" title="Introduced you to this connection. Added automatically from their introducer field, so it can't be removed here." role="img" aria-label="Introduced you to this connection (automatic)">
+              <AppIcon :icon="UserPlusIcon" />
+            </span>
             <BButton
               v-if="connectionRefLabel(id) !== null"
               size="sm"
@@ -702,6 +748,25 @@ async function remove(): Promise<void> {
           </li>
         </ul>
         <div class="form-text">End-to-end encrypted. Related connections list each other; changes save with Save.</div>
+      </div>
+      <div v-else-if="definition.type === 'introducer'">
+        <SearchableSelect
+          v-bind="relationshipBinding(definition.id)"
+          multiple
+          placeholder="Add a connection or source…"
+          :aria-label="`Connections and sources for ${definition.label}`"
+          :options="introducerTargets.map((t) => ({ value: t.id, text: t.label, avatar: t.avatar, sourceIcon: t.sourceIcon, swatch: t.swatch }))"
+          :disabled="!decrypted"
+        />
+        <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">
+          <li v-for="id in splitLines(editAttributeValues[definition.id])" :key="id" class="d-flex align-items-center gap-2 mb-1">
+            <AppIcon :icon="ArrowRightIcon" />
+            <SourceBadge v-if="introducerTarget(id)?.sourceIcon" :icon-key="introducerTarget(id)?.sourceIcon ?? ''" :color-key="introducerTarget(id)?.swatch ?? null" size="1.5rem" />
+            <ConnectionAvatar v-else :src="introducerTarget(id)?.avatar ?? null" />
+            <span>{{ introducerTarget(id)?.label ?? '?' }}</span>
+          </li>
+        </ul>
+        <div class="form-text">End-to-end encrypted. One way: this connection led to meeting or discovering these; nothing is added on their side. Shown as arrows on the map.</div>
       </div>
       <RadioChoices
         v-else-if="definition.type === 'boolean'"

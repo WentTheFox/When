@@ -84,6 +84,10 @@ const props = defineProps<{
   legacyEdges: LegacyEdge[];
   /** The field the old edges are moved into, once it exists. */
   relationshipsFieldId?: string | null;
+  /** The relationship field chosen for the network graph: introducers are listed in it automatically. */
+  introducedFieldId?: string | null;
+  /** The introducer field a source's "introduced to by" connections are kept in; null = that option is off. */
+  primaryIntroducerFieldId?: string | null;
   /** Fields that site features depend on (field id to feature labels); those can't be deleted. */
   fieldFeatures: Record<string, string[]>;
   /** Which field types each feature (by label) can use: a migration that leaves them unbinds the feature. */
@@ -183,6 +187,59 @@ const decryptedNames = ref<Record<string, string>>({});
 // Everything below keeps the lists' stored order (see listOrder.ts): names finishing their decryption must not re-sort anything.
 const connectionOptions = computed(() =>
   connections.value.map((c) => ({ id: c.id, label: decryptedNames.value[c.id] ?? '', avatar: avatarOf(c) })),
+);
+
+/**
+ * Who introduced each connection: the connections whose introducer fields list it. Those lists are E2EE under
+ * each introducer's own key, so this is worked out here once the vault is open; nothing is stored for the target.
+ */
+const introducedBy = ref<Record<string, string[]>>({});
+/** The primary introducer field's own (decrypted) name, which labels the source's introducers. */
+const primaryIntroducerLabel = computed(() => definitions.value.find((d) => d.id === props.primaryIntroducerFieldId)?.label ?? '');
+/** Who introduced each source: the connections listing it in the primary introducer field. */
+const sourceIntroducers = ref<Record<string, string[]>>({});
+let introducedByRun = 0;
+
+watch(
+  () => [
+    vaultUnlocked.value,
+    definitions.value.filter((d) => d.type === 'introducer').map((d) => d.id).join(','),
+    connections.value.map((c) => `${c.id}:${c.attribute_values.map((v) => v.value_ciphertext ?? '').join('|')}`).join(';'),
+    props.primaryIntroducerFieldId,
+    sourceItems.value.map((s) => s.id).join(','),
+  ],
+  async () => {
+    const run = ++introducedByRun;
+    const fieldIds = new Set(definitions.value.filter((d) => d.type === 'introducer').map((d) => d.id));
+    if (!vaultUnlocked.value || fieldIds.size === 0) {
+      introducedBy.value = {};
+      sourceIntroducers.value = {};
+      return;
+    }
+
+    const known = new Set(connections.value.map((c) => c.id));
+    const next: Record<string, Set<string>> = {};
+    const forSources: Record<string, Set<string>> = {};
+    const sourceIds = new Set(sourceItems.value.map((s) => s.id));
+    for (const connection of connections.value) {
+      for (const value of connection.attribute_values) {
+        if (!fieldIds.has(value.attribute_definition_id) || !value.value_ciphertext) continue;
+        try {
+          for (const target of listEntries(await decryptString(await getRecordKey(connection.id), value.value_ciphertext))) {
+            if (target !== connection.id && known.has(target)) (next[target] ??= new Set()).add(connection.id);
+            if (value.attribute_definition_id === props.primaryIntroducerFieldId && sourceIds.has(target)) (forSources[target] ??= new Set()).add(connection.id);
+          }
+        } catch (error) {
+          console.error(error);
+        }
+      }
+    }
+
+    if (run !== introducedByRun) return;
+    introducedBy.value = Object.fromEntries(Object.entries(next).map(([id, ids]) => [id, [...ids]]));
+    sourceIntroducers.value = Object.fromEntries(Object.entries(forSources).map(([id, ids]) => [id, [...ids]]));
+  },
+  { immediate: true },
 );
 
 /** The picture of the linked account that stands for the connection (its preferred identity), or null. */
@@ -1512,8 +1569,44 @@ async function addSource(name: string): Promise<void> {
   }
 }
 
-async function updateSource(id: string, name: string, categoryId: string | null, icon: string | null, colorKey: string | null): Promise<void> {
+/**
+ * A source's introducers live in the connections' own primary introducer field, so changing them rewrites those
+ * connections' values (each E2EE under that connection's own key): the source is added to or dropped from each list.
+ */
+async function introducerMirrors(sourceId: string, introducers: string[]): Promise<(PeerUpdate & { base_ciphertext: string | null })[]> {
+  const fieldId = props.primaryIntroducerFieldId;
+  if (!fieldId) return [];
+
+  const before = new Set(sourceIntroducers.value[sourceId] ?? []);
+  const after = new Set(introducers);
+  const mirrors: (PeerUpdate & { base_ciphertext: string | null })[] = [];
+
+  for (const connectionId of new Set([...before, ...after])) {
+    if (before.has(connectionId) === after.has(connectionId)) continue;
+
+    const connection = connections.value.find((c) => c.id === connectionId);
+    if (!connection) continue;
+
+    const base = connection.attribute_values.find((v) => v.attribute_definition_id === fieldId)?.value_ciphertext ?? null;
+    const key = await getRecordKey(connectionId);
+    const current = base ? listEntries(await decryptString(key, base)) : [];
+    const next = after.has(connectionId) ? [...new Set([...current, sourceId])] : current.filter((entry) => entry !== sourceId);
+    const padded = paddedListText(next.join('\n'));
+
+    mirrors.push({
+      connection_id: connectionId,
+      attribute_definition_id: fieldId,
+      value_ciphertext: padded === '' ? null : await encryptString(key, padded),
+      base_ciphertext: base,
+    });
+  }
+
+  return mirrors;
+}
+
+async function updateSource(id: string, name: string, categoryId: string | null, icon: string | null, colorKey: string | null, introducers: string[] | null): Promise<void> {
   try {
+    const mirrors = introducers ? await introducerMirrors(id, introducers) : [];
     const key = await getRecordKey(id);
     const nameCiphertext = await encryptString(key, name);
     const iconCiphertext = icon ? await encryptString(key, icon) : null;
@@ -1522,7 +1615,9 @@ async function updateSource(id: string, name: string, categoryId: string | null,
       icon_ciphertext: iconCiphertext,
       color_key: colorKey,
       category_id: categoryId,
+      ...(mirrors.length ? { mirror_values: mirrors } : {}),
     });
+    onPeersUpdated(mirrors.map(({ base_ciphertext: _base, ...update }) => update));
     const source = sourceItems.value.find((s) => s.id === id);
     if (source) {
       source.name_ciphertext = nameCiphertext;
@@ -2057,6 +2152,8 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                 :attribute-definitions="definitions"
                 :peer-ciphertext="peerCiphertext"
                 :connection-options="connectionOptions"
+                :introduced-by="introducedBy[selectedConnection.id] ?? []"
+                :introduced-field-id="introducedFieldId"
                 :vrchat-profiles="vrchat.profiles[selectedConnection.id]"
                 :vrchat-synced-at="vrchat.synced_at"
                 :discord-profiles="discord.profiles[selectedConnection.id]"
@@ -2082,7 +2179,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
 
       <BTab :id="PAGE_TABS.sources">
         <template #title>Sources <BBadge variant="secondary" pill class="ms-1">{{ sourceItems.length }}</BBadge></template>
-        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" @add="addSource" @update="updateSource" @remove="removeSource" />
+        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" :connection-options="connectionOptions" :introducers="sourceIntroducers" :introducers-enabled="!!primaryIntroducerFieldId" :introducers-label="primaryIntroducerLabel" @add="addSource" @update="updateSource" @remove="removeSource" />
       </BTab>
 
       <BTab :id="PAGE_TABS.categories">
