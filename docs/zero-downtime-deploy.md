@@ -5,14 +5,14 @@ the app is in *read-only mode*: pages and read APIs keep working, writes get `50
 If migrate or the health check (`GET /status`, JSON) fails the flag stays on: fix forward, then run
 `php artisan app:readonly off`.
 
-## Maintenance window during the rollout
+## Hashed assets across a deploy
 
-Hashed assets exist only in their own build's image, so while the old and new `web` pods overlap a page can load
-assets from the other pod and 404 (a blank page). Rathalos therefore brackets each sync with Laravel maintenance
-mode: a PreSync hook runs `php artisan down --retry=10 --refresh=10`, a PostSync/SyncFail hook runs `php artisan up`.
-Every pod shows the maintenance page (auto-refreshing) until the new pod is Healthy. `/status` is exempt
-(`preventRequestsDuringMaintenance(except: ['status'])` in `bootstrap/app.php`), otherwise the readiness probe
-would fail and the rollout would stall. If a sync fails, the SyncFail hook still runs `up`.
+Each image contains only its own build's hashed assets. Rathalos therefore runs `web` with `strategy: Recreate`
+(old pod gone before the new one starts), so two builds are never Ready together and a page can't fetch assets from
+the other build's pod; the cost is a short gap while the pod starts. A tab that stayed open across a deploy still
+asks for old chunks: `resources/js/staleAssetReload.ts` reloads the page on Vite's `vite:preloadError` (at most once
+per 30 s, so missing assets can't cause a loop). `/status` is exempt from `artisan down`
+(`preventRequestsDuringMaintenance(except: ['status'])`) so the readiness probe still answers if maintenance mode is used.
 
 ## Read-only mode
 
