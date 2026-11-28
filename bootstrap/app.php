@@ -25,6 +25,9 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->append(AddNoIndexHeader::class);
         // Deploy window: refuse writes (503 + Retry-After) while storage/framework/readonly exists.
         $middleware->append(BlockWritesInReadOnlyMode::class);
+        // Rathalos puts the app in maintenance mode for the whole rollout (Argo CD PreSync `artisan down`, PostSync
+        // `artisan up`). The pod's readiness probe is /status, which must keep answering or the new pod never turns Ready.
+        $middleware->preventRequestsDuringMaintenance(except: ['status']);
         // LanguageSwitcher.vue writes this cookie directly via
         // document.cookie (plain, unencrypted) before its own navigation
         // click proceeds, specifically so an explicit switch to the

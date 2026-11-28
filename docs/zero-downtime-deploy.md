@@ -5,6 +5,15 @@ the app is in *read-only mode*: pages and read APIs keep working, writes get `50
 If migrate or the health check (`GET /status`, JSON) fails the flag stays on: fix forward, then run
 `php artisan app:readonly off`.
 
+## Maintenance window during the rollout
+
+Hashed assets exist only in their own build's image, so while the old and new `web` pods overlap a page can load
+assets from the other pod and 404 (a blank page). Rathalos therefore brackets each sync with Laravel maintenance
+mode: a PreSync hook runs `php artisan down --retry=10 --refresh=10`, a PostSync/SyncFail hook runs `php artisan up`.
+Every pod shows the maintenance page (auto-refreshing) until the new pod is Healthy. `/status` is exempt
+(`preventRequestsDuringMaintenance(except: ['status'])` in `bootstrap/app.php`), otherwise the readiness probe
+would fail and the rollout would stall. If a sync fails, the SyncFail hook still runs `up`.
+
 ## Read-only mode
 
 - `app/Support/ReadOnlyMode.php` (file flag), `php artisan app:readonly on|off|status`.
