@@ -220,3 +220,45 @@ describe('dateAnnual', () => {
     expect(allowedOps('date')).toContain('dateAnnual');
   });
 });
+
+describe('synced / unsynced (ID fields bound to VRChat, Discord or Telegram)', () => {
+  const now = new Date('2026-06-01T12:00:00Z');
+
+  it('only offers the sync conditions on an identifier field that has a sync', () => {
+    expect(allowedOps('identifier_list', true)).toEqual(expect.arrayContaining(['synced', 'unsynced']));
+    expect(allowedOps('identifier', true)).toEqual(expect.arrayContaining(['synced', 'unsynced']));
+    expect(allowedOps('identifier_list')).not.toContain('synced');
+    expect(allowedOps('text', true)).not.toContain('synced');
+  });
+
+  it('matches synced when the account is confirmed, whatever the field holds', () => {
+    expect(conditionMatches({ op: 'synced' }, 'identifier', 'usr_1', now, true)).toBe(true);
+    expect(conditionMatches({ op: 'synced' }, 'identifier', '', now, true)).toBe(true);
+    expect(conditionMatches({ op: 'synced' }, 'identifier', 'usr_1', now, false)).toBe(false);
+  });
+
+  it('matches unsynced only for an ID that is set but not confirmed', () => {
+    expect(conditionMatches({ op: 'unsynced' }, 'identifier', 'usr_1', now, false)).toBe(true);
+    expect(conditionMatches({ op: 'unsynced' }, 'identifier', '  ', now, false)).toBe(false);
+    expect(conditionMatches({ op: 'unsynced' }, 'identifier', 'usr_1', now, true)).toBe(false);
+  });
+
+  it('never matches on a field with no sync (null)', () => {
+    expect(conditionMatches({ op: 'synced' }, 'identifier', 'usr_1', now, null)).toBe(false);
+    expect(conditionMatches({ op: 'unsynced' }, 'identifier', 'usr_1', now, null)).toBe(false);
+  });
+
+  it('evaluates through a rule set, so the old marks can be rebuilt as rules', () => {
+    const set: IconRuleSet = {
+      version: 1,
+      stopAfterFirst: false,
+      rules: [
+        { id: 'a', icon: 'brand:vrchat', color: 'blue', condition: { op: 'synced' } },
+        { id: 'b', icon: 'brand:vrchat', color: null, condition: { op: 'unsynced' } },
+      ],
+    };
+
+    expect(evaluateRules(set, 'identifier_list', 'usr_1', now, true).map((r) => r.ruleId)).toEqual(['a']);
+    expect(evaluateRules(set, 'identifier_list', 'usr_1', now, false).map((r) => r.ruleId)).toEqual(['b']);
+  });
+});

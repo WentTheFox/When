@@ -30,6 +30,8 @@ const props = defineProps<{
   parsed?: ParsedRuleSet;
   /** True until the field's label has decrypted, i.e. the vault is still locked. */
   pending: boolean;
+  /** Which account integration (VRChat, Discord, Telegram) this field holds IDs for, if any: it unlocks the sync conditions. */
+  syncProvider?: string | null;
 }>();
 
 const emit = defineEmits<{ save: [IconRuleSet] }>();
@@ -45,6 +47,8 @@ const OP_LABELS: Record<RuleOp, string> = {
   regex: 'matches pattern',
   range: 'is within range',
   count: 'has this many entries',
+  synced: 'account is synced',
+  unsynced: 'ID set, account not synced yet',
 };
 
 /** The value preview just answers "does this match?" for each example line, the same way the activity and DND pattern fields do. */
@@ -66,7 +70,10 @@ const DATE_WHEN_OPTIONS = [
   { value: 'after', text: 'already passed this year (today is after it)' },
 ];
 
-const ops = computed(() => allowedOps(props.type).map((op) => ({ value: op, text: OP_LABELS[op] })));
+const ops = computed(() => allowedOps(props.type, !!props.syncProvider).map((op) => ({
+  value: op,
+  text: props.syncProvider && (op === 'synced' || op === 'unsynced') ? `${props.syncProvider}: ${OP_LABELS[op]}` : OP_LABELS[op],
+})));
 
 function clone(set: IconRuleSet): IconRuleSet {
   return JSON.parse(JSON.stringify(set)) as IconRuleSet;
@@ -102,7 +109,7 @@ function conditionFor(op: RuleOp): RuleCondition {
 
 function addRule(): void {
   if (draft.value.rules.length >= MAX_RULES_PER_FIELD) return;
-  draft.value.rules.push({ id: crypto.randomUUID(), icon: 'star', color: null, condition: conditionFor(allowedOps(props.type)[0]) });
+  draft.value.rules.push({ id: crypto.randomUUID(), icon: 'star', color: null, condition: conditionFor(allowedOps(props.type, !!props.syncProvider)[0]) });
 }
 
 /** A flag has its own colours, so picking one clears the rule's colour (and the colour picker is disabled while one is chosen). */

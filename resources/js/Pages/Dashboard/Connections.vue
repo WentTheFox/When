@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { ArchiveIcon, LinkIcon, RectangleGogglesIcon, UserPlusIcon } from '@lucide/vue';
-import { DiscordMark } from '../../Components/BrandIcons';
+import { ArchiveIcon, LinkIcon, UserPlusIcon } from '@lucide/vue';
 import { Head, router } from '@inertiajs/vue3';
 import axios from 'axios';
 import { BAlert, BBadge, BButton, BCard, BFormGroup, BFormInput, BTab, BTabs } from 'bootstrap-vue-next';
@@ -129,7 +128,36 @@ const categoryItems = ref<CategoryItem[]>(props.categories.map((c) => ({ ...c })
 const definitionItems = ref<DefinitionItem[]>(props.attributeDefinitions.map((d) => ({ ...d, options: [], ...(stagedLabel(d) !== null ? { label: stagedLabel(d)! } : {}) })));
 
 /** The rule-driven icons (per-field icon rules, see iconRules.ts) shown after the fixed marks in each row. */
-const { ruleIcons, ruleSets } = useRuleIcons(connections, definitionItems, vaultUnlocked, getRecordKey);
+/**
+ * Which account integration each ID field belongs to. The VRChat, Discord and Telegram marks that used to be
+ * hardcoded in the list are icon rules now; these fields offer the "account is synced" conditions to write them with.
+ */
+const syncProviders = computed<Record<string, string>>(() => {
+  const providers: Record<string, string[]> = {};
+  const add = (id: string | null | undefined, label: string) => { if (id) (providers[id] ??= []).push(label); };
+  add(vrchat.value.field?.id, 'VRChat');
+  add(vrchat.value.discord_field_id, 'Discord');
+  add(telegram.value.field?.id, 'Telegram');
+
+  return Object.fromEntries(Object.entries(providers).map(([id, labels]) => [id, labels.join(' / ')]));
+});
+
+/** Whether each connection's account is confirmed by its sync, for those fields (a field bound to several counts as synced when any is). */
+const syncStates = computed<Record<string, Record<string, boolean>>>(() => {
+  const states: Record<string, Record<string, boolean>> = {};
+  for (const connection of connections.value) {
+    const perField: Record<string, boolean> = {};
+    const mark = (id: string | null | undefined, synced: boolean) => { if (id) perField[id] = perField[id] === true || synced; };
+    mark(vrchat.value.field?.id, vrchatState(connection) === 'active');
+    mark(vrchat.value.discord_field_id, discordState(connection) === 'active');
+    mark(telegram.value.field?.id, (telegram.value.profiles[connection.id] ?? []).some((p) => p.known));
+    if (Object.keys(perField).length > 0) states[connection.id] = perField;
+  }
+
+  return states;
+});
+
+const { ruleIcons, ruleSets } = useRuleIcons(connections, definitionItems, vaultUnlocked, getRecordKey, syncStates);
 const resolvedTheme = useResolvedTheme();
 
 /** Whether a rule icon key is a palette icon or a country flag this client can draw. */
@@ -2085,26 +2113,6 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                     <AppIcon :icon="LinkIcon" />
                     <span class="visually-hidden">{{ SHARE_LINK_TEXT[shareLinkState(connection)] }}</span>
                   </span>
-                  <!-- VRChat / Discord IDs: muted when only set, colored when confirmed by VRCX. The selected row is blue itself, so there they are all just white. -->
-                  <span
-                    v-if="vrchatState(connection) !== 'none'"
-                    class="ms-1 connection-vrchat"
-                    :class="selectedConnectionId === connection.id ? '' : (vrchatState(connection) === 'active' ? 'text-info' : 'text-muted')"
-                    :title="vrchatState(connection) === 'active' ? 'VRChat account linked (VRCX knows it)' : 'VRChat ID set, but VRCX has no profile for it yet'"
-                  >
-                    <AppIcon :icon="RectangleGogglesIcon" />
-                    <span class="visually-hidden">{{ vrchatState(connection) === 'active' ? 'VRChat account linked' : 'VRChat ID set, not confirmed by VRCX' }}</span>
-                  </span>
-                  <span
-                    v-if="discordState(connection) !== 'none'"
-                    class="ms-1 connection-discord"
-                    :class="selectedConnectionId === connection.id ? '' : (discordState(connection) === 'active' ? '' : 'text-muted')"
-                    :style="selectedConnectionId !== connection.id && discordState(connection) === 'active' ? 'color: #5865f2' : undefined"
-                    :title="discordState(connection) === 'active' ? 'Discord ID known' : 'Discord ID set in the custom field only'"
-                  >
-                    <DiscordMark />
-                    <span class="visually-hidden">{{ discordState(connection) === 'active' ? 'Discord ID known' : 'Discord ID set, not confirmed by VRCX' }}</span>
-                  </span>
                   <!-- Made from a VRChat friend during this visit (listed first). -->
                   <span
                     v-if="newConnectionIds.includes(connection.id)"
@@ -2198,6 +2206,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           :migrations="fieldMigrations"
           :remove-error="definitionError"
           :icon-rule-sets="ruleSets"
+          :sync-providers="syncProviders"
           :copy-status="copyStatus"
           :copy-busy="copyBusy"
           @add="addDefinition"

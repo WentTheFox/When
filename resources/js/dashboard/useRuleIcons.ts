@@ -57,6 +57,8 @@ export function useRuleIcons(
   definitions: Ref<RuleDefinition[]>,
   vaultUnlocked: Ref<boolean>,
   getRecordKey: RecordKeyGetter,
+  /** Whether each connection's account is confirmed by its sync, for the fields bound to VRChat, Discord or Telegram: connection id, then definition id. */
+  syncStates?: Ref<Record<string, Record<string, boolean>>>,
 ) {
   /** Parsed rules per definition id, once decrypted. */
   const ruleSets = ref<Record<string, ParsedRuleSet>>({});
@@ -142,7 +144,7 @@ export function useRuleIcons(
         const parsed = ruleSets.value[definition.id];
         if (parsed?.kind !== 'ok' || parsed.set.rules.length === 0) continue;
 
-        icons.push(...evaluateRules(parsed.set, definition.type, perDefinition[definition.id] ?? ''));
+        icons.push(...evaluateRules(parsed.set, definition.type, perDefinition[definition.id] ?? '', new Date(), syncStates?.value[connection.id]?.[definition.id] ?? null));
       }
       if (icons.length > 0) result[connection.id] = icons;
     }

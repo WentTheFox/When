@@ -56,6 +56,8 @@ const props = defineProps<{
   fieldFeatureTypes: Record<string, string[]>;
   /** Every type change a field may go through. */
   migrations: MigrationPath[];
+  /** Which account integration each ID field belongs to (field id to VRChat, Discord or Telegram), for the sync icon conditions. */
+  syncProviders?: Record<string, string>;
   /** Why the server last refused to delete a field, if it did. */
   removeError?: string | null;
   /** Decrypted icon rules per field id (only fields that have some). */
@@ -369,6 +371,7 @@ function add(): void {
             :choices="selected.options"
             :parsed="iconRuleSets[selected.id]"
             :pending="pending"
+            :sync-provider="syncProviders?.[selected.id] ?? null"
             @save="emit('saveIconRules', selected.id, $event)"
           />
         </LockedOverlay>

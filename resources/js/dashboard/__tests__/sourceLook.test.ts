@@ -21,8 +21,8 @@ describe('sourceLook', () => {
 });
 
 describe('brandIcons', () => {
-  it('offers Discord, Telegram and VRChat with drawable paths', () => {
-    expect(brandIconOptions.map((o) => o.key).sort()).toEqual(['brand:discord', 'brand:telegram', 'brand:vrchat']);
+  it('offers Discord, GitHub, Telegram and VRChat with drawable paths', () => {
+    expect(brandIconOptions.map((o) => o.key).sort()).toEqual(['brand:discord', 'brand:github', 'brand:telegram', 'brand:vrchat']);
     brandIconOptions.forEach((o) => expect(brandIconPath(o.key)).toMatch(/^M/));
     expect(brandIconPath('brand:nope')).toBeNull();
     expect(brandIconPath('flag:de')).toBeNull();

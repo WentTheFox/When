@@ -32,7 +32,11 @@ export type RuleCondition =
   | { op: 'regex'; pattern: string; preview?: string | null }
   | { op: 'range'; min?: number; max?: number }
   /** How many entries an identifier list holds (blank lines don't count), inclusive bounds: min 3 + max 3 means exactly three. */
-  | { op: 'count'; min?: number; max?: number };
+  | { op: 'count'; min?: number; max?: number }
+  /** An identifier field bound to VRChat, Discord or Telegram: the account behind the ID is confirmed by the sync (VRCX knows it, the contact list has it). */
+  | { op: 'synced' }
+  /** The same field holds an ID, but nothing has confirmed it yet. */
+  | { op: 'unsynced' };
 
 export type RuleOp = RuleCondition['op'];
 
@@ -69,7 +73,14 @@ export type ParsedRuleSet =
 const TEXT_TYPES = ['text', 'textarea', 'url', 'email', 'phone'];
 
 /** Which conditions make sense for which field type. The editor offers exactly these, and evaluation ignores anything else. */
-export function allowedOps(type: string): RuleOp[] {
+export function allowedOps(type: string, syncable = false): RuleOp[] {
+  const ops = baseOps(type);
+
+  // Only an identifier field that is bound to an account integration has a sync state to ask about.
+  return syncable && (type === 'identifier' || type === 'identifier_list') ? [...ops, 'synced', 'unsynced'] : ops;
+}
+
+function baseOps(type: string): RuleOp[] {
   if (type === 'boolean') return ['isTrue', 'isFalse', 'nonEmpty', 'empty'];
   if (type === 'radio') return ['choiceIn', 'nonEmpty', 'empty'];
   if (type === 'date') return ['dateAnnual', 'nonEmpty', 'empty'];
@@ -191,8 +202,9 @@ function compareToToday(value: string, now: Date): number | null {
 }
 
 /** Whether one condition holds for a decrypted value of a field of this type. Unknown ops and ops not allowed for the type never match. */
-export function conditionMatches(condition: RuleCondition, type: string, value: string, now: Date = new Date()): boolean {
-  if (!allowedOps(type).includes(condition.op)) return false;
+export function conditionMatches(condition: RuleCondition, type: string, value: string, now: Date = new Date(), synced: boolean | null = null): boolean {
+  // `synced` is whether the connection's account is confirmed by the sync, or null for a field with no such sync (then the sync conditions never match).
+  if (!allowedOps(type, synced !== null).includes(condition.op)) return false;
 
   const trimmed = value.trim();
 
@@ -201,6 +213,10 @@ export function conditionMatches(condition: RuleCondition, type: string, value: 
       return trimmed !== '';
     case 'empty':
       return trimmed === '';
+    case 'synced':
+      return synced === true;
+    case 'unsynced':
+      return synced === false && trimmed !== '';
     case 'isTrue':
       return trimmed === 'true';
     case 'isFalse':
@@ -248,11 +264,11 @@ export function conditionMatches(condition: RuleCondition, type: string, value: 
 }
 
 /** The icons one field contributes to one connection, in rule order. */
-export function evaluateRules(set: IconRuleSet, type: string, value: string, now: Date = new Date()): ResolvedIcon[] {
+export function evaluateRules(set: IconRuleSet, type: string, value: string, now: Date = new Date(), synced: boolean | null = null): ResolvedIcon[] {
   const resolved: ResolvedIcon[] = [];
 
   for (const rule of set.rules.slice(0, MAX_RULES_PER_FIELD)) {
-    if (!conditionMatches(rule.condition, type, value, now)) continue;
+    if (!conditionMatches(rule.condition, type, value, now, synced)) continue;
 
     resolved.push({ ruleId: rule.id, icon: rule.icon, color: rule.color, label: rule.label?.trim() ? rule.label.trim() : null });
     if (set.stopAfterFirst) break;
