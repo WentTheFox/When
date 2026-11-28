@@ -3,7 +3,7 @@ import { ArchiveIcon, LinkIcon, UserPlusIcon } from '@lucide/vue';
 import { Head, router } from '@inertiajs/vue3';
 import axios from 'axios';
 import { BAlert, BBadge, BButton, BCard, BFormGroup, BFormInput, BTab, BTabs } from 'bootstrap-vue-next';
-import { computed, nextTick, onBeforeUnmount, onMounted, type Ref, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, type Ref, ref, watch } from 'vue';
 import { decryptString, encryptString } from '../../crypto';
 import { clearDecryptedValues } from '../../dashboard/clearDecryptedValues';
 import { matchConnection, parseAlternativeNames } from '../../dashboard/alternativeNames';
@@ -55,6 +55,8 @@ import {
   parseConnectionsHash,
   type PageTabName,
 } from '../../dashboard/connectionsHash';
+import { DATA_READY } from '../../dashboard/dataReady';
+import { vWhenVisible } from '../../dashboard/whenVisible';
 import LockedOverlay from '../../dashboard/LockedOverlay.vue';
 import { alphabetical, type LabelOf, placeAlphabetically, sameOrder } from '../../dashboard/listOrder';
 import { requestUnlock } from '../../dashboard/vaultModal';
@@ -157,7 +159,8 @@ const syncStates = computed<Record<string, Record<string, boolean>>>(() => {
   return states;
 });
 
-const { ruleIcons, ruleSets } = useRuleIcons(connections, definitionItems, vaultUnlocked, getRecordKey, syncStates);
+// A row's icons are computed when it first scrolls into view (v-when-visible below), not for the whole list up front.
+const { ruleIcons, ruleSets, ready: ruleIconsReady, request: requestRuleIcons } = useRuleIcons(connections, definitionItems, vaultUnlocked, getRecordKey, syncStates, { lazy: true });
 const resolvedTheme = useResolvedTheme();
 
 /** Whether a rule icon key is a palette icon or a country flag this client can draw. */
@@ -224,6 +227,17 @@ const connectionOptions = computed(() =>
 const introducedBy = ref<Record<string, string[]>>({});
 /** The primary introducer field's own (decrypted) name, which labels the source's introducers. */
 const primaryIntroducerLabel = computed(() => definitions.value.find((d) => d.id === props.primaryIntroducerFieldId)?.label ?? '');
+/**
+ * Every writing control on this page waits until all of this has been decrypted, not just until the vault is
+ * unlocked: a save built from names, lists, other names or introducers that have not arrived yet would store the
+ * wrong thing. Each flag is set once its first full pass has finished, and cleared again when the vault locks.
+ */
+const namesDecrypted = ref(false);
+const alternativeNamesDecrypted = ref(false);
+const introducersDecrypted = ref(false);
+const dataReady = computed(() => vaultUnlocked.value && namesDecrypted.value && alternativeNamesDecrypted.value && introducersDecrypted.value && ruleIconsReady.value);
+provide(DATA_READY, dataReady);
+
 /** Who introduced each source: the connections listing it in the primary introducer field. */
 const sourceIntroducers = ref<Record<string, string[]>>({});
 let introducedByRun = 0;
@@ -242,6 +256,7 @@ watch(
     if (!vaultUnlocked.value || fieldIds.size === 0) {
       introducedBy.value = {};
       sourceIntroducers.value = {};
+      introducersDecrypted.value = vaultUnlocked.value;
       return;
     }
 
@@ -266,6 +281,7 @@ watch(
     if (run !== introducedByRun) return;
     introducedBy.value = Object.fromEntries(Object.entries(next).map(([id, ids]) => [id, [...ids]]));
     sourceIntroducers.value = Object.fromEntries(Object.entries(forSources).map(([id, ids]) => [id, [...ids]]));
+    introducersDecrypted.value = vaultUnlocked.value;
   },
   { immediate: true },
 );
@@ -380,6 +396,7 @@ watch(
 
     if (!fieldId) {
       alternativeNames.value = {};
+      alternativeNamesDecrypted.value = vaultUnlocked.value;
       return;
     }
 
@@ -401,7 +418,10 @@ watch(
     }
 
     // A newer change may have started while this one decrypted: only the latest result is kept.
-    if (run === alternativeNamesRun) alternativeNames.value = next;
+    if (run === alternativeNamesRun) {
+      alternativeNames.value = next;
+      alternativeNamesDecrypted.value = vaultUnlocked.value;
+    }
   },
   { immediate: true },
 );
@@ -501,6 +521,9 @@ async function nameStagedField(definition: DefinitionItem): Promise<void> {
 
 watch(vaultUnlocked, async (unlocked) => {
   if (!unlocked) {
+    namesDecrypted.value = false;
+    alternativeNamesDecrypted.value = false;
+    introducersDecrypted.value = false;
     clearDecryptedValues({
       sources: sourceItems.value,
       categories: categoryItems.value,
@@ -571,7 +594,11 @@ watch(vaultUnlocked, async (unlocked) => {
     }
   }
 
-  await normalizeAllLists();
+  try {
+    await normalizeAllLists();
+  } finally {
+    namesDecrypted.value = vaultUnlocked.value;
+  }
 }, { immediate: true });
 
 /**
@@ -649,6 +676,7 @@ function toggleNewForm(): void {
 }
 
 async function createConnection(): Promise<void> {
+  if (!dataReady.value) return;
   newConnectionError.value = '';
 
   if (!newName.value) {
@@ -877,6 +905,7 @@ function vrchatIdsOf(connection: ConnectionRow): string[] {
  * an identifier list. A friend whose request fails stays pending.
  */
 async function applyFriendDecisions(decisions: FriendDecision[]): Promise<void> {
+  if (!dataReady.value) return;
   let field = vrchat.value.field;
   if (friendsBusy.value || !field || decisions.length === 0) return;
 
@@ -1018,6 +1047,7 @@ function discordNeedsConversion(connectionId: string, discordId: string): boolea
  * different ID is turned into a list after confirming, and a friend whose request fails stays pending.
  */
 async function applyDiscordDecisions(decisions: FriendDecision[]): Promise<void> {
+  if (!dataReady.value) return;
   let field = discord.value.field;
   if (discordBusy.value || !field || decisions.length === 0) return;
 
@@ -1143,6 +1173,7 @@ function telegramNeedsConversion(connectionId: string, telegramId: string): bool
  * and a contact whose request fails stays pending.
  */
 async function applyTelegramDecisions(decisions: FriendDecision[]): Promise<void> {
+  if (!dataReady.value) return;
   let field = telegram.value.field;
   if (telegramBusy.value || !field || decisions.length === 0) return;
 
@@ -1283,7 +1314,7 @@ const movingNotes = ref(false);
 
 /** One time per owner, as soon as the vault is unlocked: old built-in notes become values of the Notes field. */
 async function moveOldNotes(): Promise<void> {
-  if (movingNotes.value || !vaultUnlocked.value) return;
+  if (movingNotes.value || !dataReady.value) return;
 
   movingNotes.value = true;
   try {
@@ -1295,8 +1326,8 @@ async function moveOldNotes(): Promise<void> {
   }
 }
 
-watch(vaultUnlocked, (unlocked) => {
-  if (unlocked) void moveOldNotes();
+watch(dataReady, (ready) => {
+  if (ready) void moveOldNotes();
 }, { immediate: true });
 
 /** Another connection's stored ciphertext in a relationship field, so a save can rewrite that connection's side too. */
@@ -1359,7 +1390,7 @@ const movingRelationships = ref(false);
 
 /** One time per owner, on the first unlock after the change: the old plaintext edges become a Relationships field. */
 async function moveOldRelationships(): Promise<void> {
-  if (movingRelationships.value || !vaultUnlocked.value) return;
+  if (movingRelationships.value || !dataReady.value) return;
 
   movingRelationships.value = true;
   try {
@@ -1371,8 +1402,8 @@ async function moveOldRelationships(): Promise<void> {
   }
 }
 
-watch(vaultUnlocked, (unlocked) => {
-  if (unlocked) void moveOldRelationships();
+watch(dataReady, (ready) => {
+  if (ready) void moveOldRelationships();
 }, { immediate: true });
 
 /**
@@ -1382,7 +1413,8 @@ watch(vaultUnlocked, (unlocked) => {
  * as it was and stays waiting.
  */
 async function importVrchatNotes(): Promise<void> {
-  if (notesBusy.value || !vaultUnlocked.value) return;
+  if (!dataReady.value) return;
+  if (notesBusy.value || !dataReady.value) return;
 
   const work = noteImports.value;
   notesBusy.value = true;
@@ -1574,6 +1606,7 @@ async function clearOrphanedRelationships(liveIds: Set<string>): Promise<number>
 }
 
 async function sweepOrphans(): Promise<void> {
+  if (!dataReady.value) return;
   copyBusy.value = true;
   copyStatus.value = 'Checking references…';
   try {
@@ -1585,6 +1618,7 @@ async function sweepOrphans(): Promise<void> {
 }
 
 async function addSource(name: string): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const id = crypto.randomUUID();
     const key = await createRecordKey(id);
@@ -1633,6 +1667,7 @@ async function introducerMirrors(sourceId: string, introducers: string[]): Promi
 }
 
 async function updateSource(id: string, name: string, categoryId: string | null, icon: string | null, colorKey: string | null, introducers: string[] | null): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const mirrors = introducers ? await introducerMirrors(id, introducers) : [];
     const key = await getRecordKey(id);
@@ -1662,6 +1697,7 @@ async function updateSource(id: string, name: string, categoryId: string | null,
 }
 
 async function removeSource(id: string): Promise<void> {
+  if (!dataReady.value) return;
   try {
     await axios.delete(`/dashboard/connection-sources/${id}`);
     sourceItems.value = sourceItems.value.filter((s) => s.id !== id);
@@ -1671,6 +1707,7 @@ async function removeSource(id: string): Promise<void> {
 }
 
 async function addCategory(name: string): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const id = crypto.randomUUID();
     const key = await createRecordKey(id);
@@ -1684,6 +1721,7 @@ async function addCategory(name: string): Promise<void> {
 }
 
 async function updateCategory(id: string, name: string, colorKey: string | null, icon: string | null): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const key = await getRecordKey(id);
     const nameCiphertext = await encryptString(key, name);
@@ -1708,6 +1746,7 @@ async function updateCategory(id: string, name: string, colorKey: string | null,
 }
 
 async function removeCategory(id: string): Promise<void> {
+  if (!dataReady.value) return;
   try {
     await axios.delete(`/dashboard/connection-source-categories/${id}`);
     categoryItems.value = categoryItems.value.filter((c) => c.id !== id);
@@ -1718,6 +1757,7 @@ async function removeCategory(id: string): Promise<void> {
 
 /** Returns the new field's id, or null when it could not be created. */
 async function addDefinition(label: string, type: string, choices: string[]): Promise<string | null> {
+  if (!dataReady.value) return null;
   try {
     const id = crypto.randomUUID();
     const key = await createRecordKey(id);
@@ -1740,6 +1780,7 @@ async function addDefinition(label: string, type: string, choices: string[]): Pr
 
 /** The target field doesn't exist yet: make it, then run the usual (non-destructive) copy into it. */
 async function createIdentifierAndCopy(sourceId: string, label: string): Promise<void> {
+  if (!dataReady.value) return;
   const id = await addDefinition(label, 'identifier', []);
 
   if (id === null) {
@@ -1760,6 +1801,7 @@ const copyBusy = ref(false);
  * are sent, and the server re-checks that, so re-running is a no-op.
  */
 async function copyToIdentifier(sourceId: string, targetId: string): Promise<void> {
+  if (!dataReady.value) return;
   copyBusy.value = true;
   copyStatus.value = 'Decrypting…';
   try {
@@ -1808,6 +1850,7 @@ async function copyToIdentifier(sourceId: string, targetId: string): Promise<voi
 }
 
 async function renameDefinition(id: string, label: string): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const key = await getRecordKey(id);
     const labelCiphertext = await encryptString(key, label);
@@ -1825,6 +1868,7 @@ async function renameDefinition(id: string, label: string): Promise<void> {
 
 /** Additive only: the panel passes the existing choices (possibly reordered) plus any new ones. */
 async function updateDefinitionOptions(id: string, choices: string[]): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const key = await getRecordKey(id);
     const optionsCiphertext = await encryptString(key, JSON.stringify({ choices }));
@@ -1841,6 +1885,7 @@ async function updateDefinitionOptions(id: string, choices: string[]): Promise<v
 
 /** Icon rules: the whole rule set is one E2EE blob under the field's own record key. */
 async function saveIconRules(id: string, set: IconRuleSet): Promise<void> {
+  if (!dataReady.value) return;
   try {
     const key = await getRecordKey(id);
     const ciphertext = await encryptString(key, serializeIconRules(set));
@@ -1854,6 +1899,7 @@ async function saveIconRules(id: string, set: IconRuleSet): Promise<void> {
 
 /** The panel has already asked for confirmation. The server still refuses a field a site feature depends on. */
 async function removeDefinition(id: string): Promise<void> {
+  if (!dataReady.value) return;
   definitionError.value = null;
 
   try {
@@ -1904,6 +1950,7 @@ function plainPatch(row: ConnectionRow['attribute_values'][number], to: string, 
  * sent. Returns whether the field was migrated.
  */
 async function migrateDefinition(id: string, to: string, options: MigrateOptions = {}): Promise<boolean> {
+  if (!dataReady.value) return false;
   definitionError.value = null;
   const definition = definitionItems.value.find((d) => d.id === id);
   const path = props.fieldMigrations.find((p) => p.from === definition?.type && p.to === to);
@@ -2021,7 +2068,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
   <VrchatNotesPanel
     v-if="noteImports.length"
     :items="noteImports"
-    :ready="vaultUnlocked"
+    :ready="dataReady"
     :busy="notesBusy"
     :progress="notesProgress"
     @import="importVrchatNotes"
@@ -2030,7 +2077,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
     v-if="friendsEnabled && pendingFriends.length"
     :friends="pendingFriends"
     :candidates="friendCandidates"
-    :ready="friendsReady"
+    :ready="friendsReady && dataReady"
     :unlocked="vaultUnlocked"
     :single-field="vrchat.field?.type === 'identifier'"
     :needs-conversion="friendNeedsConversion"
@@ -2041,7 +2088,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
     v-if="discordEnabled && pendingDiscord.length"
     :friends="pendingDiscord"
     :candidates="friendCandidates"
-    :ready="friendsReady"
+    :ready="friendsReady && dataReady"
     :unlocked="vaultUnlocked"
     :single-field="discord.field?.type === 'identifier'"
     :needs-conversion="discordNeedsConversion"
@@ -2053,7 +2100,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
     v-if="telegramEnabled && pendingTelegram.length"
     :friends="pendingTelegram"
     :candidates="friendCandidates"
-    :ready="friendsReady"
+    :ready="friendsReady && dataReady"
     :unlocked="vaultUnlocked"
     :single-field="telegram.field?.type === 'identifier'"
     :needs-conversion="telegramNeedsConversion"
@@ -2095,6 +2142,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                   :key="connection.id"
                   type="button"
                   class="list-group-item list-group-item-action"
+                  v-when-visible="() => requestRuleIcons(connection.id)"
                   :class="{ active: selectedConnectionId === connection.id }"
                   @click="selectedConnectionId = connection.id"
                 >

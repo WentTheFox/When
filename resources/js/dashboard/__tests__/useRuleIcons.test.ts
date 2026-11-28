@@ -15,11 +15,11 @@ const blob = (rules: IconRule[], stopAfterFirst = false): string => `enc:${seria
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const getRecordKey = async () => ({}) as CryptoKey;
 
-function setup(definitions: RuleDefinition[], connections: RuleConnection[], unlocked = true) {
+function setup(definitions: RuleDefinition[], connections: RuleConnection[], unlocked = true, options: { lazy?: boolean } = {}) {
   const defs = ref(definitions);
   const conns = ref(connections);
   const vaultUnlocked = ref(unlocked);
-  const result = useRuleIcons(conns, defs, vaultUnlocked, getRecordKey);
+  const result = useRuleIcons(conns, defs, vaultUnlocked, getRecordKey, undefined, options);
 
   return { defs, conns, vaultUnlocked, ...result };
 }
@@ -125,5 +125,47 @@ describe('useRuleIcons', () => {
 
     expect(ruleIcons.value).toEqual({});
     expect(ruleSets.value.d2).toEqual({ kind: 'newer', version: 99 });
+  });
+
+  describe('lazy', () => {
+    const defs = (): RuleDefinition[] => [{ id: 'd1', type: 'text', icon_rules_ciphertext: blob([rule('r1', { op: 'nonEmpty' })]) }];
+    const rows = (): RuleConnection[] => ['c1', 'c2', 'c3'].map((id) => ({ id, attribute_values: [{ attribute_definition_id: 'd1', value_ciphertext: 'enc:x' }] }));
+
+    it('decrypts the rules up front but a connection\'s values only once its row asked for them', async () => {
+      const { ruleIcons, ready, request } = setup(defs(), rows(), true, { lazy: true });
+      await settle();
+
+      expect(ready.value).toBe(true);
+      expect(ruleIcons.value).toEqual({});
+
+      request('c2');
+      await settle();
+      expect(Object.keys(ruleIcons.value)).toEqual(['c2']);
+    });
+
+    it('computes a row that asked before the rules had been decrypted, as soon as they have been', async () => {
+      const { ruleIcons, request, vaultUnlocked } = setup(defs(), rows(), false, { lazy: true });
+      request('c1');
+      await settle();
+      expect(ruleIcons.value).toEqual({});
+
+      vaultUnlocked.value = true;
+      await settle();
+      expect(Object.keys(ruleIcons.value)).toEqual(['c1']);
+    });
+
+    it('keeps a requested row up to date when its value changes, and leaves the others alone', async () => {
+      const { ruleIcons, conns, request } = setup(defs(), [{ id: 'c1', attribute_values: [] }, { id: 'c2', attribute_values: [] }], true, { lazy: true });
+      request('c1');
+      await settle();
+      expect(ruleIcons.value).toEqual({});
+
+      conns.value = [
+        { id: 'c1', attribute_values: [{ attribute_definition_id: 'd1', value_ciphertext: 'enc:now' }] },
+        { id: 'c2', attribute_values: [{ attribute_definition_id: 'd1', value_ciphertext: 'enc:now' }] },
+      ];
+      await settle();
+      expect(Object.keys(ruleIcons.value)).toEqual(['c1']);
+    });
   });
 });

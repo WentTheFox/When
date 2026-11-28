@@ -10,22 +10,30 @@
  * this only requests it.
  */
 import { LockIcon } from '@lucide/vue';
+import { inject, ref } from 'vue';
 import AppIcon from '../Components/AppIcon.vue';
+import { DATA_READY } from './dataReady';
 import { requestUnlock } from './vaultModal';
 import { useVault } from './useVault';
 
 const { vaultUnlocked } = useVault();
+/** True where nothing stages the decryption (every page but Connections). */
+const dataReady = inject(DATA_READY, ref(true));
 </script>
 
 <template>
   <div class="locked-overlay-wrap">
-    <div :class="{ 'locked-content': !vaultUnlocked }" :inert="!vaultUnlocked" :aria-hidden="!vaultUnlocked || undefined">
+    <div :class="{ 'locked-content': !vaultUnlocked || !dataReady }" :inert="!vaultUnlocked || !dataReady" :aria-hidden="!vaultUnlocked || undefined" :aria-busy="vaultUnlocked && !dataReady ? 'true' : undefined">
       <slot />
     </div>
     <button v-if="!vaultUnlocked" type="button" class="locked-overlay" @click="requestUnlock()">
       <AppIcon :icon="LockIcon" />
       <span>Vault locked — click to unlock</span>
     </button>
+    <!-- Unlocked, but still decrypting: nothing can be changed until all of it has arrived. -->
+    <div v-else-if="!dataReady" class="locked-overlay locked-overlay-busy" role="status">
+      <span>Decrypting your data…</span>
+    </div>
   </div>
 </template>
 
@@ -58,8 +66,12 @@ const { vaultUnlocked } = useVault();
   cursor: pointer;
 }
 
-.locked-overlay:hover,
-.locked-overlay:focus-visible {
+.locked-overlay-busy {
+  cursor: progress;
+}
+
+.locked-overlay:hover:not(.locked-overlay-busy),
+.locked-overlay:focus-visible:not(.locked-overlay-busy) {
   background: color-mix(in srgb, var(--bs-body-bg) 45%, transparent);
 }
 </style>
