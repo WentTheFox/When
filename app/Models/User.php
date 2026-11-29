@@ -240,6 +240,8 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $vrcx_base_url
  * @property string|null $vrcx_api_key
  *
+ * @method static Builder<static>|User whereMapColorDefinitionId($value)
+ *
  * @mixin \Eloquent
  */
 class User extends Authenticatable
