@@ -20,6 +20,7 @@ import { matchConnection } from '../alternativeNames';
 import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
+import { bubbleRadius, collapseAmount, findClusters, type Clusters } from './clusters';
 import { ringAngles, ringPoint } from './iconRing';
 import { layoutGraph, radialLayout, stretchToAspect } from './layout';
 import { arrowsFor } from './arrows';
@@ -277,6 +278,7 @@ const tooltip = computed(() => {
     led: allEdges.value.filter((e) => e.kind === 'introducer' && e.from === node.id).map((e) => nameOf(e.to)).filter(Boolean),
     alsoIn: node.type === 'connection' ? allEdges.value.filter((e) => e.kind === 'member' && e.from === node.id).map((e) => nameOf(e.to)).filter(Boolean) : [],
     links,
+    grouped: clusters.value.leavesOf.get(node.id)?.length ?? 0,
     picture: node.type === 'connection' ? pictureOf(node.id) : null,
     sourceIcon: node.type === 'source' ? iconOf(node.id) : null,
     colorKey: colorKeyOf(node),
@@ -345,6 +347,9 @@ function draw(): void {
   lines.forEach((e) => {
     const a = screen(e.from); const b = screen(e.to);
     if (!a || !b) return;
+    const visible = Math.min(leafVisibility(e.from), leafVisibility(e.to));
+    if (visible < 0.02) return;
+    ctx.globalAlpha = visible;
     const highlighted = hover.value && (e.from === hover.value.id || e.to === hover.value.id);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
@@ -352,6 +357,7 @@ function draw(): void {
     ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' || e.kind === 'introduced' ? introducerLinkColor(e.kind === 'introduced' ? e.to : e.from, dark) : 'rgba(137,135,129,0.45)';
     ctx.lineWidth = highlighted ? 2 : Math.max(0.75, Math.min(2, view.scale * 0.6));
     ctx.stroke();
+    ctx.globalAlpha = 1;
   });
 
   // Arrowheads, one per link that has a direction, just short of the node they point at, all in the one introducer
@@ -363,6 +369,9 @@ function draw(): void {
   arrows.forEach((arrow) => {
     const a = screen(arrow.from); const b = screen(arrow.to); const target = targetOf.get(arrow.to);
     if (!a || !b || !target) return;
+    const visible = Math.min(leafVisibility(arrow.from), leafVisibility(arrow.to));
+    if (visible < 0.02) return;
+    ctx.globalAlpha = visible;
     const angle = Math.atan2(b.y - a.y, b.x - a.x);
     const len = Math.max(7, Math.min(14, 7 * Math.pow(view.scale, 0.5)));
     const gap = radiusOf(target) + (trail.value.includes(target.id) ? 4 : 2);
@@ -374,7 +383,43 @@ function draw(): void {
     ctx.closePath();
     ctx.fillStyle = introducerLinkColor(arrow.from, dark);
     ctx.fill();
+    ctx.globalAlpha = 1;
   });
+
+  // The bubbles the folded-in leaves leave behind: one per hub, in its colour, sized by how many it holds.
+  const folded = collapseAmount(view.scale);
+  if (folded > 0.02) {
+    clusters.value.leavesOf.forEach((leaves, hubId) => {
+      const hub = targetOf.get(hubId);
+      const p = screen(hubId);
+      if (!hub || !p) return;
+      const r = bubbleRadius(radiusOf(hub), leaves.length, view.scale);
+      if (!inView(p, r + 20)) return;
+
+      ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = colorOf(hub);
+      ctx.globalAlpha *= 0.28;
+      ctx.fill();
+      ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1) * 0.9;
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = colorOf(hub);
+      ctx.stroke();
+
+      if (r >= 16) {
+        ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
+        ctx.font = '600 11px system-ui, sans-serif';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = dark ? 'rgba(30,30,29,0.9)' : 'rgba(252,252,251,0.9)';
+        ctx.strokeText(`+${leaves.length}`, p.x, p.y + r + 2);
+        ctx.fillStyle = dark ? '#ecebe8' : '#2b2a28';
+        ctx.fillText(`+${leaves.length}`, p.x, p.y + r + 2);
+      }
+      ctx.globalAlpha = 1;
+    });
+  }
 
   const showLabels = view.scale >= LABEL_SCALE;
   const showPictures = showLabels;
@@ -388,8 +433,10 @@ function draw(): void {
     if (!p) return;
     const r = radiusOf(node);
     if (!inView(p, r + 40)) return;
+    const shown = leafVisibility(node.id);
+    if (shown < 0.02) return;
 
-    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * alphaOf(node.id);
+    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * alphaOf(node.id) * shown;
     const archived = isArchived(node);
     const picture = showPictures && node.type === 'connection' ? pictureOf(node.id) : null;
     const img = picture ? imageFor(picture) : null;
@@ -601,10 +648,13 @@ const local = (e: PointerEvent | WheelEvent): Point => {
 function hitTest(p: Point): GraphNode | null {
   const nodes = active.value.nodes;
   for (let i = nodes.length - 1; i >= 0; i--) {
+    if (leafVisibility(nodes[i].id) < 0.5) continue;
     const at = posOf(nodes[i].id);
     if (!at) continue;
     const s = worldToScreen(view, at);
-    const r = radiusOf(nodes[i]) + 3;
+    // A hub whose leaves are folded in is as big as its bubble.
+    const held = clusters.value.leavesOf.get(nodes[i].id)?.length ?? 0;
+    const r = (held && collapseAmount(view.scale) > 0.5 ? bubbleRadius(radiusOf(nodes[i]), held, view.scale) : radiusOf(nodes[i])) + 3;
     if ((s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= r * r) return nodes[i];
   }
   return null;
@@ -699,6 +749,25 @@ let loadedVersion: string | null = null;
 const edgeBuilds = ref(0);
 const decrypting = computed(() => vaultUnlocked.value && (!props.ready || edgeBuilds.value > 0));
 
+/**
+ * Connections whose only link is to one source are folded into that source's bubble when zoomed out (see clusters.ts).
+ * Only once every link is known (the relationship edges are decrypted: until then a connection that looks like a leaf
+ * might have other links) and not while a node is focused, which shows its own neighbourhood in full.
+ */
+const noClusters: Clusters = { leavesOf: new Map(), hubOf: new Map() };
+const clusters = computed<Clusters>(() => {
+  if (!loaded.value || !vaultUnlocked.value || edgeBuilds.value > 0 || trail.value.length > 0) return noClusters;
+
+  return findClusters(allNodes.value, allEdges.value);
+});
+
+/** How much of a node is shown (0 to 1): a folded-in leaf fades out as the zoom drops, unless the search matches it. */
+function leafVisibility(id: string): number {
+  if (!clusters.value.hubOf.has(id) || matches.value.has(id)) return 1;
+
+  return 1 - collapseAmount(view.scale);
+}
+
 async function buildEdges(): Promise<void> {
   // Also called once the graph has loaded, which can be before the vault is unlocked: nothing can be decrypted then.
   if (!data.value || !vaultUnlocked.value) return;
@@ -752,7 +821,7 @@ watch(() => props.shown, async (shown) => {
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches], () => scheduleDraw());
+watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches, clusters], () => scheduleDraw());
 // A different map shape stretches the layout differently: refit, unless the owner has already moved the view.
 watch(aspect, () => { if (!userMoved && loaded.value) fitView(false); });
 
@@ -865,6 +934,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
         <div>
           <div class="fw-semibold">{{ tooltip.title }}</div>
           <div class="small text-muted">{{ tooltip.kind }} · {{ tooltip.links }} {{ tooltip.links === 1 ? 'link' : 'links' }}</div>
+          <div v-if="tooltip.grouped" class="small">{{ tooltip.grouped }} connections that only link here fold into this when zoomed out</div>
           <div v-if="tooltip.via.length" class="small">Met via {{ tooltip.via.join(', ') }}</div>
           <div v-if="tooltip.led.length" class="small">Led to {{ tooltip.led.join(', ') }}</div>
           <div v-if="tooltip.alsoIn.length" class="small">Also part of {{ tooltip.alsoIn.join(', ') }}</div>
