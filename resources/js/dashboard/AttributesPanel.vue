@@ -370,7 +370,8 @@ function add(): void {
           />
           <IconRulesEditor
             :type="selected.type"
-            :choices="selected.options"
+            :choices="editOptions"
+            :saved-choices="selected.options"
             :parsed="iconRuleSets[selected.id]"
             :pending="pending"
             :sync-provider="syncProviders?.[selected.id] ?? null"

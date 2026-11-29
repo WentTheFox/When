@@ -26,6 +26,8 @@ const props = defineProps<{
   type: string;
   /** A choice field's options, for the "is one of" condition. */
   choices: string[];
+  /** The choices that are saved on the field. Any other (still unsaved) choice is listed but can't be ticked yet; without this every choice can. */
+  savedChoices?: string[];
   /** The saved rules once decrypted; undefined while the field has none. */
   parsed?: ParsedRuleSet;
   /** True until the field's label has decrypted, i.e. the vault is still locked. */
@@ -132,6 +134,8 @@ function moveRule(index: number, delta: number): void {
 function setOp(rule: IconRule, op: RuleOp): void {
   rule.condition = conditionFor(op);
 }
+
+const isSaved = (choice: string): boolean => !props.savedChoices || props.savedChoices.includes(choice);
 
 function toggleChoice(rule: IconRule, choice: string, checked: boolean): void {
   if (rule.condition.op !== 'choiceIn') return;
@@ -294,10 +298,17 @@ function discard(): void {
 
         <div v-if="rule.condition.op === 'choiceIn'" class="mb-2">
           <p v-if="choices.length === 0" class="small text-muted fst-italic mb-0">This field has no choices yet.</p>
-          <label v-for="choice in choices" :key="choice" class="d-inline-flex align-items-center gap-1 me-3 small">
+          <label
+            v-for="choice in choices"
+            :key="choice"
+            class="d-inline-flex align-items-center gap-1 me-3 small"
+            :class="{ 'text-body-secondary opacity-50': !isSaved(choice) }"
+            :title="isSaved(choice) ? undefined : 'Save the choices first to use this one in a rule.'"
+          >
             <input
               type="checkbox"
               class="form-check-input mt-0"
+              :disabled="!isSaved(choice)"
               :checked="rule.condition.choices.includes(choice)"
               @change="toggleChoice(rule, choice, ($event.target as HTMLInputElement).checked)"
             />
