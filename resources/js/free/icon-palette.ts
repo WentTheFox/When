@@ -353,6 +353,14 @@ const dragon = createLucideIcon('dragon', [
   ['path', { d: 'M5.2 12.7h.01' }],
 ]);
 
+/** Lucide has no shark: a fish seen from the side with a pointed snout, a tall dorsal fin, gill slits and a forked tail. */
+const shark = createLucideIcon('shark', [
+  ['path', { d: 'M2 15.5C6 11.5 12 10.5 16.5 12.5l5-5-1.5 6.5 2 5-5-3C12 18 6 19 2 15.5z' }],
+  ['path', { d: 'M10 11.2 12.5 3.5l3.5 9' }],
+  ['path', { d: 'M5.2 14.2h.01' }],
+  ['path', { d: 'M8 15.2l.6 2M10 15l.6 2.2' }],
+]);
+
 /** Lucide has no checkered flag: a pole, a four-by-two board and its filled squares. */
 const flagCheckered = createLucideIcon('flag-checkered', [
   ['path', { d: 'M4 22V2' }],
@@ -474,6 +482,7 @@ const ICON_KEY_TO_LUCIDE: Record<string, PaletteIcon> = {
   horse,
   pony,
   dragon,
+  shark,
   'pizza-slice': Pizza,
   'mug-saucer': CupSoda,
   'ice-cream': IceCream,
