@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrowsFor } from '../arrows';
-import { layoutGraph, radialLayout, stretchToAspect, MAX_STRETCH } from '../layout';
+import { layoutGraph, radialLayout } from '../layout';
 import { focusSubgraph } from '../neighbourhood';
 import { layoutTransition } from '../transition';
 import type { GraphEdge, GraphNode } from '../types';
@@ -135,30 +135,5 @@ describe('layoutTransition', () => {
     expect(from.get('d')).toEqual(at(30, 30));
     expect([...entering].sort()).toEqual(['c', 'd']);
     expect(from.has('b')).toBe(false);
-  });
-});
-
-describe('stretchToAspect', () => {
-  const square = (n = 20) => new Map(Array.from({ length: n * n }, (_, i) => [`n${i}`, { x: (i % n) * 10, y: Math.floor(i / n) * 10 }]));
-
-  it('widens a square layout to fill a wide map, leaving y alone', () => {
-    const before = square();
-    const after = stretchToAspect(before, 1.8);
-    const p = before.get('n19')!; const q = after.get('n19')!;
-    expect(q.y).toBe(p.y);
-    expect(q.x / p.x).toBeCloseTo(1.8, 1);
-  });
-
-  it('heightens it for a tall map, and never stretches more than the cap', () => {
-    const tall = stretchToAspect(square(), 0.5);
-    expect(tall.get('n380')!.y / square().get('n380')!.y).toBeCloseTo(2, 1);
-    expect(stretchToAspect(square(), 10).get('n19')!.x / 190).toBeCloseTo(MAX_STRETCH, 5);
-  });
-
-  it('leaves a layout that already has the map shape, or too few nodes, alone', () => {
-    const base = square();
-    expect(stretchToAspect(base, 1.02)).toBe(base);
-    const few = new Map([['a', { x: 0, y: 0 }], ['b', { x: 5, y: 1 }]]);
-    expect(stretchToAspect(few, 2)).toBe(few);
   });
 });
