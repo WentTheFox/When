@@ -407,16 +407,16 @@ function draw(): void {
       ctx.strokeStyle = colorOf(hub);
       ctx.stroke();
 
-      if (r >= 16) {
-        ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
-        ctx.font = '600 11px system-ui, sans-serif';
-        ctx.textBaseline = 'top';
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = dark ? 'rgba(30,30,29,0.9)' : 'rgba(252,252,251,0.9)';
-        ctx.strokeText(`+${leaves.length}`, p.x, p.y + r + 2);
-        ctx.fillStyle = dark ? '#ecebe8' : '#2b2a28';
-        ctx.fillText(`+${leaves.length}`, p.x, p.y + r + 2);
-      }
+      // The count shows at every zoom a bubble does, however small the bubble is.
+      ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = dark ? 'rgba(30,30,29,0.9)' : 'rgba(252,252,251,0.9)';
+      ctx.strokeText(`+${leaves.length}`, p.x, p.y + r + 2);
+      ctx.fillStyle = dark ? '#ecebe8' : '#2b2a28';
+      ctx.fillText(`+${leaves.length}`, p.x, p.y + r + 2);
       ctx.globalAlpha = 1;
     });
   }
