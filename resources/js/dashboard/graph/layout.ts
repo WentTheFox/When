@@ -76,3 +76,29 @@ export function radialLayout(focusId: string, neighbourIds: string[]): Map<strin
 
   return out;
 }
+
+/** The most a layout is stretched to fill a map of another shape: more than this starts to read as a different graph. */
+export const MAX_STRETCH = 2.2;
+
+/**
+ * A force layout has no preferred direction, so it can be stretched along one axis to fill a wide (or tall) map
+ * instead of leaving the sides empty: the fit-to-screen scale is limited by the short side, so the room the
+ * stretch adds is room the crowded middle gets. The core (5th to 95th percentile, so a few far-flung nodes do not
+ * decide the shape) is what is compared with `targetAspect` (width / height of the map). Nothing is moved when the
+ * shapes already match; the stretch is never more than MAX_STRETCH. Returns a new map.
+ */
+export function stretchToAspect(positions: Map<string, Point>, targetAspect: number): Map<string, Point> {
+  const points = [...positions.values()];
+  if (points.length < 8 || !Number.isFinite(targetAspect) || targetAspect <= 0) return positions;
+
+  const span = (values: number[]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+
+    return Math.max(1e-6, sorted[Math.floor(0.95 * (sorted.length - 1))] - sorted[Math.floor(0.05 * (sorted.length - 1))]);
+  };
+  const ratio = targetAspect / (span(points.map((p) => p.x)) / span(points.map((p) => p.y)));
+  const factor = Math.min(MAX_STRETCH, ratio >= 1 ? ratio : 1 / ratio);
+  if (factor < 1.05) return positions;
+
+  return new Map([...positions].map(([id, p]) => [id, ratio >= 1 ? { x: p.x * factor, y: p.y } : { x: p.x, y: p.y * factor }]));
+}

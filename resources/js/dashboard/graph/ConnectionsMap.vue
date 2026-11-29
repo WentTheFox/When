@@ -21,7 +21,7 @@ import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
 import { ringAngles, ringPoint } from './iconRing';
-import { layoutGraph, radialLayout } from './layout';
+import { layoutGraph, radialLayout, stretchToAspect } from './layout';
 import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
 import { layoutTransition } from './transition';
@@ -93,11 +93,21 @@ const connectionById = computed(() => new Map(props.connections.map((c) => [c.id
 /** What is on screen: everything, or the trail's nodes with all of their direct links. */
 const active = computed(() => (trail.value.length ? focusSubgraph(allNodes.value, allEdges.value, trail.value) : { nodes: allNodes.value, edges: allEdges.value }));
 
+/** Width over height of the map, so a force layout can be stretched to use a wide map's empty sides (see stretchToAspect). */
+const aspect = ref(1);
+
+/** The force-directed layouts (everything, or several focused nodes); the expensive part, so it does not depend on the map's shape. */
+const forceLayout = computed<Map<string, Point> | null>(() => {
+  if (!data.value) return null;
+  if (!focusId.value) return layoutGraph(allNodes.value, allEdges.value, data.value.seed);
+  if (trail.value.length > 1) return layoutGraph(active.value.nodes, active.value.edges, data.value.seed);
+
+  return null;
+});
+
 const positions = computed<Map<string, Point>>(() => {
   if (!data.value) return new Map();
-  if (!focusId.value) return layoutGraph(allNodes.value, allEdges.value, data.value.seed);
-
-  if (trail.value.length > 1) return layoutGraph(active.value.nodes, active.value.edges, data.value.seed);
+  if (forceLayout.value) return stretchToAspect(forceLayout.value, aspect.value);
 
   const others = active.value.nodes.filter((n) => n.id !== focusId.value).map((n) => n.id);
   return radialLayout(focusId.value, others);
@@ -728,6 +738,8 @@ watch(() => props.shown, async (shown) => {
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
 watch([() => props.names, resolvedTheme, hover, matches], () => scheduleDraw());
+// A different map shape stretches the layout differently: refit, unless the owner has already moved the view.
+watch(aspect, () => { if (!userMoved && loaded.value) fitView(false); });
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -735,6 +747,8 @@ function measure(): void {
   const rect = container.value?.getBoundingClientRect();
   if (!rect) return;
   size = { width: Math.max(200, rect.width), height: Math.max(200, rect.height) };
+  // Rounded, so dragging the window edge does not re-stretch the layout (and refit nothing) on every pixel.
+  aspect.value = Math.round((size.width / size.height) * 10) / 10;
   scheduleDraw();
 }
 
