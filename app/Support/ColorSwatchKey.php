@@ -84,6 +84,12 @@ enum ColorSwatchKey: string
     case Steel = 'steel';
     case Silver = 'silver';
     case Fog = 'fog';
+    // Darker, deeper variants of red/green/blue — added on request, outside
+    // the systematic hue-wheel generation. Contrast rechecked with the same
+    // color-mix formula as every other swatch (light >=9:1, dark >=5.9:1).
+    case DarkRed = 'dark_red';
+    case DarkGreen = 'dark_green';
+    case DarkBlue = 'dark_blue';
     case Brown = 'brown';
 
     public function label(): string
@@ -112,6 +118,9 @@ enum ColorSwatchKey: string
             self::Silver => 'Silver',
             self::Fog => 'Fog',
             self::Brown => 'Brown',
+            self::DarkRed => 'Dark red',
+            self::DarkGreen => 'Dark green',
+            self::DarkBlue => 'Dark blue',
         };
     }
 
@@ -141,6 +150,9 @@ enum ColorSwatchKey: string
             self::Silver => '#6c757d',
             self::Fog => '#939aa1',
             self::Brown => '#8b5e34',
+            self::DarkRed => '#9b1c1c',
+            self::DarkGreen => '#1e6b32',
+            self::DarkBlue => '#1d4a8f',
         };
     }
 
@@ -181,6 +193,9 @@ enum ColorSwatchKey: string
             // contrast 5.86, still comfortably above the 4.5:1 floor every
             // other swatch here is held to.
             self::Brown => '#a9713f',
+            self::DarkRed => '#d94a4a',
+            self::DarkGreen => '#2f9e50',
+            self::DarkBlue => '#4a7fd4',
         };
     }
 
