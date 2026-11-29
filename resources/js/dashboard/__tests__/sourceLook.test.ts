@@ -21,9 +21,11 @@ describe('sourceLook', () => {
 });
 
 describe('brandIcons', () => {
-  it('offers Discord, GitHub, Telegram and VRChat with drawable paths', () => {
-    expect(brandIconOptions.map((o) => o.key).sort()).toEqual(['brand:discord', 'brand:github', 'brand:telegram', 'brand:vrchat']);
-    brandIconOptions.forEach((o) => expect(brandIconPath(o.key)).toMatch(/^M/));
+  it('offers the brands with drawable paths, searchable by their old or other names', () => {
+    const keys = brandIconOptions.map((o) => o.key);
+    ['brand:discord', 'brand:github', 'brand:telegram', 'brand:vrchat', 'brand:twitch', 'brand:x', 'brand:deviantart'].forEach((k) => expect(keys).toContain(k));
+    expect(brandIconOptions.find((o) => o.key === 'brand:x')?.keywords).toContain('twitter');
+    brandIconOptions.forEach((o) => expect(brandIconPath(o.key)).toMatch(/^[Mm]/));
     expect(brandIconPath('brand:nope')).toBeNull();
     expect(brandIconPath('flag:de')).toBeNull();
   });

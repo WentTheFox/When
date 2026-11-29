@@ -4,7 +4,11 @@
  * badge, so that one is VRChat's own compact "VRC" favicon mark traced to a path. Only the named imports are bundled. The key lives only inside an encrypted blob
  * (an icon rule, a source's or category's icon), so the server never validates or sees it.
  */
-import { siDiscord, siGithub } from 'simple-icons';
+import {
+  siArtstation, siBandcamp, siBehance, siBluesky, siDeviantart, siDiscord, siFacebook, siFuraffinity, siGithub, siGitlab,
+  siInstagram, siItchdotio, siKick, siKofi, siMastodon, siPatreon, siPinterest, siPixiv, siReddit, siSignal, siSnapchat,
+  siSoundcloud, siSpotify, siSteam, siThreads, siTiktok, siTumblr, siTwitch, siWhatsapp, siX, siYoutube,
+} from 'simple-icons';
 import type { IconOption } from '../free/icon-palette';
 
 export const BRAND_ICON_PREFIX = 'brand:';
@@ -22,19 +26,48 @@ const VRCHAT_PATH =
 const TELEGRAM_PLANE_PATH =
   'M16.906 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z';
 
-const BRANDS: Record<string, { label: string; path: string; viewBox?: string }> = {
+const BRANDS: Record<string, { label: string; path: string; viewBox?: string; keywords?: string[] }> = {
   discord: { label: 'Discord', path: siDiscord.path },
   telegram: { label: 'Telegram', path: TELEGRAM_PLANE_PATH, viewBox: '4.45 6.02 13.2 13.2' },
   github: { label: 'GitHub', path: siGithub.path },
   vrchat: { label: 'VRChat', path: VRCHAT_PATH },
+  twitch: { label: 'Twitch', path: siTwitch.path, keywords: ['stream'] },
+  x: { label: 'X (Twitter)', path: siX.path, keywords: ['twitter', 'tweet'] },
+  bluesky: { label: 'Bluesky', path: siBluesky.path },
+  mastodon: { label: 'Mastodon', path: siMastodon.path, keywords: ['fediverse'] },
+  threads: { label: 'Threads', path: siThreads.path },
+  instagram: { label: 'Instagram', path: siInstagram.path },
+  facebook: { label: 'Facebook', path: siFacebook.path },
+  tiktok: { label: 'TikTok', path: siTiktok.path },
+  youtube: { label: 'YouTube', path: siYoutube.path, keywords: ['video'] },
+  reddit: { label: 'Reddit', path: siReddit.path },
+  tumblr: { label: 'Tumblr', path: siTumblr.path },
+  pinterest: { label: 'Pinterest', path: siPinterest.path },
+  snapchat: { label: 'Snapchat', path: siSnapchat.path },
+  whatsapp: { label: 'WhatsApp', path: siWhatsapp.path },
+  signal: { label: 'Signal', path: siSignal.path },
+  kick: { label: 'Kick', path: siKick.path, keywords: ['stream'] },
+  deviantart: { label: 'DeviantArt', path: siDeviantart.path, keywords: ['art'] },
+  artstation: { label: 'ArtStation', path: siArtstation.path, keywords: ['art'] },
+  behance: { label: 'Behance', path: siBehance.path, keywords: ['art'] },
+  pixiv: { label: 'pixiv', path: siPixiv.path, keywords: ['art'] },
+  furaffinity: { label: 'Fur Affinity', path: siFuraffinity.path, keywords: ['art', 'fa'] },
+  patreon: { label: 'Patreon', path: siPatreon.path, keywords: ['support'] },
+  kofi: { label: 'Ko-fi', path: siKofi.path, keywords: ['support', 'kofi'] },
+  bandcamp: { label: 'Bandcamp', path: siBandcamp.path, keywords: ['music'] },
+  soundcloud: { label: 'SoundCloud', path: siSoundcloud.path, keywords: ['music'] },
+  spotify: { label: 'Spotify', path: siSpotify.path, keywords: ['music'] },
+  steam: { label: 'Steam', path: siSteam.path, keywords: ['games'] },
+  itch: { label: 'itch.io', path: siItchdotio.path, keywords: ['games', 'itchio'] },
+  gitlab: { label: 'GitLab', path: siGitlab.path },
 };
 
 /** The picker entries for every brand, searchable by name. */
-export const brandIconOptions: IconOption[] = Object.entries(BRANDS).map(([name, { label }]) => ({
+export const brandIconOptions: IconOption[] = Object.entries(BRANDS).map(([name, { label, keywords }]) => ({
   key: BRAND_ICON_PREFIX + name,
   label,
   group: BRANDS_GROUP,
-  keywords: [name, 'brand', 'logo', 'social'],
+  keywords: [name, 'brand', 'logo', 'social', ...(keywords ?? [])],
 }));
 
 /** The SVG path (24x24 viewBox) behind a `brand:<name>` key, or null when it is not a known brand. */
