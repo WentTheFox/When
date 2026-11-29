@@ -304,6 +304,9 @@ class ConnectionController extends Controller
             return $connection;
         });
 
+        // A VRChat id entered on this save is looked up now, outside the transaction (it waits on VRCX). The VRCX server and
+        // key are sealed in the browser, so this needs the key the save carries.
+        $this->vrcx->syncConnection($request->user(), $connection, $this->vrcxCredentialKey($request));
         $discordProfiles = $this->discord->syncConnection($request->user(), $connection);
 
         $connection->refresh();
@@ -345,6 +348,11 @@ class ConnectionController extends Controller
             $this->applyMirrorValues($connection, $data['mirror_values'] ?? []);
         });
 
+        if (array_key_exists('attribute_values', $data)) {
+            $this->vrcx->syncConnection($request->user(), $connection, $this->vrcxCredentialKey($request));
+        }
+
+        // VRCX may have just filled the Discord field, so this runs after it.
         $discordProfiles = $this->discord->syncConnection($request->user(), $connection);
 
         $connection->refresh();
@@ -471,6 +479,14 @@ class ConnectionController extends Controller
         $connection->forceDelete();
 
         return response()->json(['status' => 'ok']);
+    }
+
+    /** The key that opens the owner's sealed VRCX address and key, when this save carries one (never stored or logged). */
+    private function vrcxCredentialKey(Request $request): ?string
+    {
+        $key = $request->input('vrcx_credential_key');
+
+        return is_string($key) && strlen($key) === 44 ? $key : null;
     }
 
     /**

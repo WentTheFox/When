@@ -15,6 +15,8 @@ const props = defineProps<{
   connectionId: string;
   profiles: VrchatProfile[];
   syncedAt: string | null;
+  /** VRCX is set up: the section shows (with its Sync now button) even before anything is cached for this connection. */
+  canSync?: boolean;
 }>();
 const emit = defineEmits<{ synced: [VrchatSummary] }>();
 
@@ -74,7 +76,7 @@ async function toggleStays(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="profiles.length">
+  <div v-if="profiles.length || canSync">
     <div v-for="profile in profiles" :key="profile.vrchat_user_id" class="d-flex align-items-center gap-3 mb-2">
       <img
         v-if="profile.picture_url"
@@ -101,8 +103,11 @@ async function toggleStays(): Promise<void> {
       </div>
     </div>
 
+    <p v-if="!profiles.length" class="small text-muted mb-2">
+      Nothing is cached for this VRChat ID yet. Press Sync now to fetch its name, picture and the time you've spent together.
+    </p>
     <div class="small d-flex flex-wrap align-items-center gap-2">
-      <BButton size="sm" variant="outline-secondary" @click="toggleStays">{{ staysOpen ? 'Hide visits' : 'Show visits' }}</BButton>
+      <BButton v-if="profiles.length" size="sm" variant="outline-secondary" @click="toggleStays">{{ staysOpen ? 'Hide visits' : 'Show visits' }}</BButton>
       <BButton size="sm" variant="outline-secondary" :disabled="syncing" @click="syncNow">{{ syncing ? 'Syncing…' : 'Sync now' }}</BButton>
       <span class="text-muted">{{ syncedAt ? `Synced ${formatDate(syncedAt)}` : 'Not synced yet' }} · not end-to-end encrypted</span>
     </div>

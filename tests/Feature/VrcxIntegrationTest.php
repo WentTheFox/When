@@ -1046,6 +1046,22 @@ class VrcxIntegrationTest extends TestCase
         $this->assertSame(0, ConnectionAttributeValue::where('attribute_definition_id', $otherField->id)->count());
     }
 
+    public function test_saving_a_connection_fills_the_discord_field_too(): void
+    {
+        [$user, $definition] = $this->configuredOwner();
+        $field = $this->definition($user, 'identifier_list');
+        $user->forceFill(['discord_user_id_definition_id' => $field->id])->save();
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $this->fakeDiscord(self::DISCORD);
+
+        $response = $this->actingAs($user->refresh())->patchJson("/dashboard/connections/{$connection->id}", ['attribute_values' => [
+            ['attribute_definition_id' => $definition->id, 'identifier_list_value' => [self::ALICE]],
+        ], 'vrcx_credential_key' => self::VRCX_CK])->assertOk();
+
+        $this->assertSame([self::DISCORD], $this->discordValue($connection, $field));
+        $this->assertContains(self::DISCORD, collect($response->json('attribute_values'))->firstWhere('attribute_definition_id', $field->id)['identifier_list_value']);
+    }
+
     public function test_a_server_error_names_the_request_and_what_vrcx_said_without_ever_leaking_the_key(): void
     {
         [$user, $definition] = $this->configuredOwner();

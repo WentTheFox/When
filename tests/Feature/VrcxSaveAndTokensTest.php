@@ -5,11 +5,13 @@ namespace Tests\Feature;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
+use App\Models\ConnectionVrchatProfile;
 use App\Models\ShareLink;
 use App\Models\ShareLinkCache;
 use App\Models\User;
 use App\Services\Vrcx\VrcxSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -83,9 +85,105 @@ class VrcxSaveAndTokensTest extends TestCase
         ]]);
     }
 
+    /** A save the way the card sends it when the vault is open and VRCX is set up: with the key that opens the sealed credentials. */
+    private function saveIdsWithKey(Connection $connection, array $ids, array $extra = []): TestResponse
+    {
+        return $this->actingAs($this->user->refresh())->patchJson("/dashboard/connections/{$connection->id}", ['attribute_values' => [
+            ['attribute_definition_id' => $this->vrchatField->id, 'identifier_list_value' => $ids], ...$extra,
+        ], 'vrcx_credential_key' => self::VRCX_CK]);
+    }
+
     private function highlightTokens(Connection $connection): array
     {
         return ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $this->highlightField->id)->first()?->identifier_list_value ?? [];
+    }
+
+    public function test_saving_a_connection_with_a_vrchat_id_fetches_its_profile_in_the_same_request(): void
+    {
+        $connection = $this->connection();
+        $this->fakeVrcx([self::ALICE => 'Alice']);
+
+        $this->saveIdsWithKey($connection, [self::ALICE])
+            ->assertOk()
+            ->assertJsonPath('vrchat_profiles.0.display_name', 'Alice')
+            ->assertJsonPath('vrchat_profiles.0.total_ms', 3600000)
+            ->assertJsonPath('vrchat_profiles.0.vrchat_user_id', self::ALICE);
+
+        $this->assertSame(1, ConnectionVrchatProfile::where('connection_id', $connection->id)->count());
+    }
+
+    public function test_the_sealed_credentials_are_only_opened_with_the_key_the_save_carries(): void
+    {
+        $connection = $this->connection();
+        $this->fakeVrcx([self::ALICE => 'Alice']);
+
+        // No key (vault locked, or VRCX not set up in this browser): the id is saved, nothing is fetched.
+        $this->saveIds($connection, [self::ALICE])->assertOk()->assertJsonPath('vrchat_profiles', []);
+        // A wrong key opens nothing either, and never fails the save.
+        $this->actingAs($this->user->refresh())->patchJson("/dashboard/connections/{$connection->id}", ['attribute_values' => [
+            ['attribute_definition_id' => $this->vrchatField->id, 'identifier_list_value' => [self::ALICE]],
+        ], 'vrcx_credential_key' => str_repeat('B', 43).'='])->assertOk()->assertJsonPath('vrchat_profiles', []);
+
+        Http::assertNothingSent();
+        $this->assertSame(0, ConnectionVrchatProfile::count());
+    }
+
+    public function test_creating_a_connection_with_a_vrchat_id_fetches_it_too(): void
+    {
+        $this->fakeVrcx([self::ALICE => 'Alice']);
+
+        $this->actingAs($this->user)->postJson('/dashboard/connections', [
+            'id' => (string) Str::uuid(), 'name_ciphertext' => 'opaque',
+            'attribute_values' => [['attribute_definition_id' => $this->vrchatField->id, 'identifier_list_value' => [self::ALICE]]],
+            'vrcx_credential_key' => self::VRCX_CK,
+        ])->assertCreated()->assertJsonPath('vrchat_profiles.0.display_name', 'Alice');
+    }
+
+    public function test_only_changed_ids_trigger_a_fetch_and_removed_ids_lose_their_cache(): void
+    {
+        $connection = $this->connection();
+        $factory = $this->fakeVrcx([self::ALICE => 'Alice']);
+        $this->saveIdsWithKey($connection, [self::ALICE])->assertOk();
+
+        $factory->fake();
+        $this->saveIdsWithKey($connection, [self::ALICE])->assertOk();
+        Http::assertNothingSent();
+
+        $this->fakeVrcx([self::ALICE => 'Alice']);
+        $this->saveIdsWithKey($connection, [])->assertOk()->assertJsonPath('vrchat_profiles', []);
+        $this->assertSame(0, ConnectionVrchatProfile::count());
+    }
+
+    public function test_a_save_that_does_not_touch_the_values_never_calls_vrcx(): void
+    {
+        $connection = $this->connection();
+        $this->fakeVrcx([]);
+
+        $this->actingAs($this->user)->patchJson("/dashboard/connections/{$connection->id}", ['archived' => true, 'vrcx_credential_key' => self::VRCX_CK])->assertOk();
+
+        Http::assertNothingSent();
+    }
+
+    public function test_a_vrcx_that_is_down_never_fails_the_save(): void
+    {
+        $connection = $this->connection();
+        Http::swap($factory = new Factory);
+        $factory->fake(['*' => fn () => throw new ConnectionException('down')]);
+
+        $this->saveIdsWithKey($connection, [self::ALICE])->assertOk()->assertJsonPath('vrchat_profiles', []);
+
+        $this->assertSame([self::ALICE], ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $this->vrchatField->id)->sole()->identifier_list_value);
+    }
+
+    public function test_nothing_is_fetched_without_a_configured_server(): void
+    {
+        $this->user->forceFill(['vrcx_credentials_ciphertext' => null])->save();
+        $connection = $this->connection();
+        $this->fakeVrcx([self::ALICE => 'Alice']);
+
+        $this->saveIdsWithKey($connection, [self::ALICE])->assertOk();
+
+        Http::assertNothingSent();
     }
 
     public function test_the_display_name_is_copied_onto_the_connection_as_a_highlight_token(): void

@@ -2515,6 +2515,8 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                 :primary-introducer-field-id="primaryIntroducerFieldId"
                 :vrchat-profiles="vrchat.profiles[selectedConnection.id]"
                 :vrchat-synced-at="vrchat.synced_at"
+                :vrchat-configured="vrchat.configured"
+                :vrchat-has-id="vrchatIdsOf(selectedConnection).length > 0"
                 :discord-profiles="discord.profiles[selectedConnection.id]"
                 :discord-synced-at="discord.synced_at"
                 :discord-can-look-up="discord.lookup_available"

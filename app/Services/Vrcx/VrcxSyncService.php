@@ -16,6 +16,7 @@ use App\Support\VrchatStayMerger;
 use App\Support\VrchatUserId;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Pulls name/picture and time-together data from the owner's VRCX server for
@@ -248,6 +249,51 @@ class VrcxSyncService
             fn ($value) => is_string($value) ? VrchatUserId::normalize($value) : null,
             $candidates,
         ))));
+    }
+
+    /**
+     * Called when a connection is saved: fetches name, picture and time together for the VRChat ids it now holds, as part
+     * of the save, so a freshly entered id shows its profile straight away. The server address and key are sealed in the
+     * browser, so this only runs when the save carries the key that opens them (the browser sends it whenever the vault is
+     * open and VRCX is set up). Only does anything when the ids differ from what is cached, and never fails the save: a
+     * VRCX that is down or slow is logged and the next sync fills it in. Waits at most a few seconds.
+     */
+    public function syncConnection(User $user, Connection $connection, ?string $credentialKey): bool
+    {
+        $definitionId = $user->vrchat_user_id_definition_id;
+        $client = $credentialKey === null || $credentialKey === '' ? null : VrcxClient::forUser($user, 8, $credentialKey);
+
+        if ($client === null || $definitionId === null) {
+            return false;
+        }
+
+        $row = ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $definitionId)->first();
+        $ids = $row === null ? [] : $this->idsOf($row);
+
+        $wanted = array_map(VrchatUserId::hash(...), $ids);
+        $cached = ConnectionVrchatProfile::where('connection_id', $connection->id)->pluck('vrchat_user_id_hash')->all();
+
+        if (array_diff($wanted, $cached) === [] && array_diff($cached, $wanted) === []) {
+            return false;
+        }
+
+        try {
+            $profiles = $ids === [] ? [] : $client->users($ids);
+            $stays = $ids === [] ? [] : $client->timeTogether($ids);
+
+            foreach ($ids as $vrchatId) {
+                $this->store($user, $connection->id, $vrchatId, $profiles[$vrchatId] ?? null, $stays[$vrchatId] ?? []);
+            }
+        } catch (VrcxException $e) {
+            Log::warning('VRCX fetch on save failed: '.$e->getMessage());
+
+            return false;
+        } finally {
+            // Ids that are no longer on the connection lose their cached data, whatever happened above.
+            $this->prune($user, $ids === [] ? [] : [$connection->id => $ids], onlyConnection: $connection->id);
+        }
+
+        return true;
     }
 
     /**

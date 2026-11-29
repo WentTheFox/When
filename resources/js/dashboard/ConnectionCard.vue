@@ -14,7 +14,7 @@ import {
 } from 'bootstrap-vue-next';
 import { computed, nextTick, ref, watch } from 'vue';
 import { decryptString, encryptString } from '../crypto';
-import { withCredentialKey } from './sealedCredentials';
+import { existingCredentialKey, withCredentialKey } from './sealedCredentials';
 import LanguageSelect from '../Components/LanguageSelect.vue';
 import TimezoneSelect from '../Components/TimezoneSelect.vue';
 import CountrySelect from '../Components/CountrySelect.vue';
@@ -102,6 +102,10 @@ const props = defineProps<{
   /** Linked VRChat accounts with cached profile and time together (§0.2 tier, not E2EE). */
   vrchatProfiles?: VrchatProfile[];
   vrchatSyncedAt?: string | null;
+  /** VRCX is set up with a VRChat ID field chosen, so the VRChat section can sync. */
+  vrchatConfigured?: boolean;
+  /** This connection holds a VRChat ID: with VRCX set up, the section shows (and can sync) before anything is cached. */
+  vrchatHasId?: boolean;
   /** Linked Discord friends with their avatar and names (§0.2 tier, not E2EE). */
   discordProfiles?: DiscordProfile[];
   discordSyncedAt?: string | null;
@@ -508,6 +512,18 @@ const saveError = ref('');
  * key, which is sealed with the vault: the key that opens it travels with the save. Only when Steam is connected with an
  * ID field chosen (otherwise there is nothing to look a name up with, and no vault key to create just for this).
  */
+/**
+ * A VRChat ID entered on this save is looked up by the server as part of the save. The VRCX address and key are sealed with
+ * the vault, so the key that opens them travels with the save, only when VRCX is set up and the vault is open (it never
+ * creates a key just for this). It has its own name because the Steam key rides on the same request.
+ */
+async function vrcxCredential(): Promise<{ vrcx_credential_key?: string }> {
+  if (!props.vrchatConfigured) return {};
+
+  const key = await existingCredentialKey('vrcx');
+  return key === null ? {} : { vrcx_credential_key: key };
+}
+
 async function steamCredential(): Promise<{ credential_key?: string }> {
   if (!props.steamCanSync) return {};
 
@@ -641,6 +657,7 @@ async function save(): Promise<void> {
       attribute_values: values,
       ...(mirrors.length ? { mirror_values: mirrors } : {}),
       ...await steamCredential(),
+      ...await vrcxCredential(),
     });
 
     const renamed = editName.value !== name.value;
@@ -776,10 +793,11 @@ async function remove(): Promise<void> {
         @changed="onShareLinkChanged"
       />
     </BFormGroup>
-    <BFormGroup v-if="vrchatProfiles?.length" label="VRChat" class="mb-3">
+    <BFormGroup v-if="vrchatProfiles?.length || (vrchatConfigured && vrchatHasId)" label="VRChat" class="mb-3">
       <ConnectionVrchat
         :connection-id="connection.id"
-        :profiles="vrchatProfiles"
+        :profiles="vrchatProfiles ?? []"
+        :can-sync="vrchatConfigured ?? false"
         :synced-at="vrchatSyncedAt ?? null"
         @synced="emit('vrchatSynced', $event)"
       />

@@ -48,6 +48,21 @@ export async function withCredentialKey<T extends Record<string, unknown>>(
   return { ...(payload ?? ({} as T)), credential_key: await credentialKeyFor(id) };
 }
 
+/**
+ * The base64 key of an integration whose credential is already sealed, or null when the vault is locked or the integration
+ * was never set up. Unlike credentialKeyFor it never creates a key, so it is safe to call "just in case" before a request
+ * that only sometimes needs one.
+ */
+export async function existingCredentialKey(id: CredentialId): Promise<string | null> {
+  if (!isVaultUnlocked()) return null;
+
+  try {
+    return bytesToBase64(await exportAesKey(await getRecordKey(recordId(id))));
+  } catch {
+    return null;
+  }
+}
+
 export async function openCredential(id: CredentialId, ciphertext: string): Promise<string> {
   return decryptString(await getRecordKey(recordId(id)), ciphertext);
 }
