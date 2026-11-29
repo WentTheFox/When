@@ -21,17 +21,20 @@ class SteamController extends Controller
 {
     public function __construct(private readonly SteamSyncService $sync) {}
 
-    /** Checks the key and profile against Steam, then stores them. The key is never sent back. */
+    /**
+     * Checks the key and profile against Steam, then stores them. The key arrives sealed by the browser (with the key
+     * that opens it, for this request only), is stored sealed, and is never sent back.
+     */
     public function connect(Request $request): JsonResponse
     {
         $data = $request->validate([
-            // Steam keys are 32 hex characters.
-            'api_key' => ['required', 'string', 'regex:/^[0-9A-Fa-f]{32}$/'],
+            'api_key_ciphertext' => ['required', 'string', 'max:2000'],
+            'credential_key' => ['required', 'string', 'size:44'],
             'profile' => ['required', 'string', 'max:200'],
-        ], ['api_key.regex' => 'A Steam Web API key is 32 letters and digits. Copy it from steamcommunity.com/dev/apikey.']);
+        ]);
 
         try {
-            $this->sync->connect($request->user(), strtoupper($data['api_key']), $data['profile']);
+            $this->sync->connect($request->user(), $data['api_key_ciphertext'], $data['credential_key'], $data['profile']);
         } catch (SteamException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -63,11 +66,12 @@ class SteamController extends Controller
     public function saveKey(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'api_key' => ['required', 'string', 'regex:/^[0-9A-Fa-f]{32}$/'],
-        ], ['api_key.regex' => 'A Steam Web API key is 32 letters and digits. Copy it from steamcommunity.com/dev/apikey.']);
+            'api_key_ciphertext' => ['required', 'string', 'max:2000'],
+            'credential_key' => ['required', 'string', 'size:44'],
+        ]);
 
         try {
-            $this->sync->saveKey($request->user(), strtoupper($data['api_key']));
+            $this->sync->saveKey($request->user(), $data['api_key_ciphertext'], $data['credential_key']);
         } catch (SteamException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -111,7 +115,7 @@ class SteamController extends Controller
         $user = $request->user();
 
         try {
-            $ran = $this->sync->sync($user);
+            $ran = $this->sync->sync($user, credentialKey: $request->string('credential_key')->toString() ?: null);
         } catch (SteamException $e) {
             // A rejected key was just forgotten: tell the page so it asks for a new one.
             return response()->json(['message' => $e->getMessage(), 'reauth' => $e->keyRejected], 422);

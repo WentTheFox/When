@@ -7,12 +7,13 @@
  * an identifier or identifier list.
  *
  * Steam has no OAuth for this, and a key belongs to one Steam account, so each owner brings their own
- * (steamcommunity.com/dev/apikey). §0.2 tier (server-readable, APP_KEY-encrypted at rest): the server keeps the key and
- * fetches the friends list itself, in the background too. The key is sent once, to be checked and stored, and is never
- * sent back to the browser. Field labels are §0.1 E2EE, hence the vault gate.
+ * (steamcommunity.com/dev/apikey). The key is sealed in this browser (§0.1, sealedCredentials.ts): the server stores an opaque
+ * blob and only gets the key that opens it with a request that needs it (checking the key, a sync), so syncing takes an
+ * unlocked vault and never runs in the background. The key is never sent back to the browser. Field labels are §0.1 E2EE, hence the vault gate.
  */
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
+import { ensureVaultUnlocked, sealCredential, withCredentialKey } from './sealedCredentials';
 import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
 import { computed, ref, watch } from 'vue';
 import { decryptString } from '../crypto';
@@ -26,6 +27,7 @@ const props = defineProps<{
   definitions: Definition[];
   steam: {
     connected: boolean;
+    sealed?: boolean;
     account_name: string | null;
     steam_id: string | null;
     synced_at: string | null;
@@ -82,12 +84,39 @@ function errorText(error: unknown, fallback: string): string {
   return data?.message ?? (data?.errors ? (Object.values(data.errors).flat()[0] as string) : fallback);
 }
 
+/**
+ * The API key sealed in this browser with a key from the vault: the server stores only the sealed blob and gets the
+ * key that opens it for this one request. Null (with a message) when the key looks wrong or the vault stays locked.
+ */
+async function sealApiKey(): Promise<{ ciphertext: string; credential_key: string } | null> {
+  const key = apiKey.value.trim();
+
+  if (!/^[0-9A-Fa-f]{32}$/.test(key)) {
+    message.value = { ok: false, text: 'A Steam Web API key is 32 letters and digits. Copy it from steamcommunity.com/dev/apikey.' };
+    return null;
+  }
+
+  if (!(await ensureVaultUnlocked())) {
+    message.value = { ok: false, text: 'Unlock your vault to connect Steam: the key is sealed with it.' };
+    return null;
+  }
+
+  return sealCredential('steam', key.toUpperCase());
+}
+
 async function connect(): Promise<void> {
   busy.value = true;
   message.value = null;
 
   try {
-    await axios.post('/settings/steam', { api_key: apiKey.value.trim(), profile: profile.value.trim() });
+    const sealed = await sealApiKey();
+    if (sealed === null) return;
+
+    await axios.post('/settings/steam', {
+      api_key_ciphertext: sealed.ciphertext,
+      credential_key: sealed.credential_key,
+      profile: profile.value.trim(),
+    });
     // The key is not kept in the page a moment longer than needed.
     apiKey.value = '';
     profile.value = '';
@@ -104,7 +133,10 @@ async function saveKey(): Promise<void> {
   message.value = null;
 
   try {
-    await axios.post('/settings/steam/key', { api_key: apiKey.value.trim() });
+    const sealed = await sealApiKey();
+    if (sealed === null) return;
+
+    await axios.post('/settings/steam/key', { api_key_ciphertext: sealed.ciphertext, credential_key: sealed.credential_key });
     // The key is not kept in the page a moment longer than needed.
     apiKey.value = '';
     router.reload({ only: ['steam'] });
@@ -127,7 +159,12 @@ async function syncNow(): Promise<void> {
   syncResult.value = null;
 
   try {
-    const { data } = await axios.post('/settings/steam/sync');
+    if (!(await ensureVaultUnlocked())) {
+      syncResult.value = { ok: false, text: 'Unlock your vault to sync: your Steam key is sealed with it.' };
+      return;
+    }
+
+    const { data } = await axios.post('/settings/steam/sync', props.steam.sealed ? await withCredentialKey('steam') : {});
     syncResult.value = {
       ok: true,
       text: data.ran
@@ -170,9 +207,10 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
       tells us your SteamID, and no password or key is shared with it. Steam has no "read my friends" permission for apps, so the server uses a key from
       <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">steamcommunity.com/dev/apikey</a> to read your
       friends list. A key cannot log in as you or change anything on your account; it only reads what Steam shows publicly. Your
-      <strong>friends list must be public</strong> (Steam → Privacy Settings → Friends List: Public), or Steam refuses to share it. The server keeps the key
-      encrypted at rest with the app key, so anyone who could run the server could use it, and it is <strong>not</strong> end-to-end encrypted.
-      The key is sent once, to check and store it, and is never shown again. You can disconnect at any time, and revoke the key on Steam's page.
+      <strong>friends list must be public</strong> (Steam → Privacy Settings → Friends List: Public), or Steam refuses to share it. Your browser seals the key
+      with your vault before it is sent, so the server stores only a blob it cannot open on its own. Each time you check or sync, your browser sends the key
+      that opens it for that one request, and the server forgets it afterwards. That means syncing needs your vault unlocked and never happens in the
+      background, and if you lose your master password you will have to connect again. The key is never shown again. You can disconnect at any time, and revoke the key on Steam's page.
       Your connections' names stay end-to-end encrypted, so your browser does the matching and creating.
     </div>
 
@@ -195,19 +233,22 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
       </form>
 
       <div v-if="steam.connected" class="d-flex flex-wrap gap-2 align-items-center">
-        <span class="small">Reading the friends of <strong>{{ steam.account_name ?? steam.steam_id }}</strong>.</span>
+        <span class="small">Connected to the Steam account <strong>{{ steam.account_name ?? steam.steam_id }}</strong>.</span>
         <BButton size="sm" variant="outline-secondary" :disabled="syncing || !hasField || form.isDirty" :title="!hasField ? 'Choose and save the Steam user ID field first' : form.isDirty ? 'Save the field first' : undefined" @click="syncNow">
           {{ syncing ? 'Syncing…' : 'Sync now' }}
         </BButton>
         <BButton size="sm" variant="outline-danger" @click="disconnect">Disconnect</BButton>
-        <span v-if="syncedAt" class="small text-muted">Last synced {{ syncedAt }}</span>
+        <span class="small" :class="syncedAt ? 'text-muted' : 'text-warning-emphasis'">{{ syncedAt ? `Last synced ${syncedAt}` : 'Not synced yet' }}</span>
       </div>
 
       <form v-else-if="awaitingKey" class="d-flex flex-column gap-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="saveKey">
         <p class="small mb-1">
           Signed in through Steam as <span class="font-monospace">{{ steam.steam_id }}</span>. One more step: the key below is used to read that account's friends list.
         </p>
-        <BFormGroup label="Steam Web API key" label-for="steam-api-key" description="32 letters and digits, from steamcommunity.com/dev/apikey.">
+        <BFormGroup label="Steam Web API key" label-for="steam-api-key">
+          <template #description>
+            32 letters and digits, from <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">steamcommunity.com/dev/apikey</a>.
+          </template>
           <BFormInput id="steam-api-key" v-model="apiKey" type="password" size="sm" autocomplete="off" spellcheck="false" required />
         </BFormGroup>
         <div class="d-flex gap-2">
@@ -226,7 +267,10 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
             {{ manual ? 'Hide' : 'Steam sign-in not working? Enter your profile by hand' }}
           </BButton>
           <form v-if="manual" class="d-flex flex-column gap-2 mt-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="connect">
-            <BFormGroup label="Steam Web API key" label-for="steam-api-key-manual" description="32 letters and digits, from steamcommunity.com/dev/apikey.">
+            <BFormGroup label="Steam Web API key" label-for="steam-api-key-manual">
+          <template #description>
+            32 letters and digits, from <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">steamcommunity.com/dev/apikey</a>.
+          </template>
               <BFormInput id="steam-api-key-manual" v-model="apiKey" type="password" size="sm" autocomplete="off" spellcheck="false" required />
             </BFormGroup>
             <BFormGroup label="Your Steam profile" label-for="steam-profile" description="Your SteamID64, your steamcommunity.com profile URL, or your custom profile name. Not verified: it is whatever you type.">

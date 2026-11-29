@@ -10,6 +10,7 @@ use App\Models\ConnectionVrchatProfile;
 use App\Models\ConnectionVrchatStay;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
+use App\Services\Crypto\SealedCredential;
 use App\Services\Vrcx\VrcxClient;
 use App\Services\Vrcx\VrcxException;
 use App\Services\Vrcx\VrcxSyncService;
@@ -284,6 +285,87 @@ class VrcxIntegrationTest extends TestCase
 
         $this->assertSame([self::BOB], ConnectionVrchatProfile::all()->pluck('vrchat_user_id')->all());
         $this->assertSame(1, ConnectionVrchatStay::count());
+    }
+
+    /** The 32-byte key of this credential as the browser would send it with a request (base64). */
+    private const CK = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
+
+    private function sealedCredentials(string $url = 'https://vrcx.example.test', string $key = 'vrcx_key_secret'): string
+    {
+        return SealedCredential::sealJson(['base_url' => $url, 'api_key' => $key], self::CK);
+    }
+
+    public function test_opting_in_stores_only_a_sealed_blob_and_drops_the_server_encrypted_copies(): void
+    {
+        [$user] = $this->configuredOwner();
+
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $row = DB::table('users')->where('id', $user->id)->first();
+        $this->assertNull($row->vrcx_base_url);
+        $this->assertNull($row->vrcx_api_key);
+        $this->assertStringNotContainsString('vrcx_key_secret', (string) $row->vrcx_credentials_ciphertext);
+        $this->assertSame(['base_url' => 'https://vrcx.example.test', 'api_key' => 'vrcx_key_secret'], SealedCredential::openJson($row->vrcx_credentials_ciphertext, self::CK));
+        $this->assertArrayNotHasKey('vrcx_credentials_ciphertext', $user->refresh()->toArray());
+    }
+
+    public function test_a_sealed_server_address_gets_the_same_safety_check_as_a_plain_one(): void
+    {
+        [$user] = $this->configuredOwner();
+
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials('http://127.0.0.1:8080'), 'credential_key' => self::CK])
+            ->assertSessionHasErrors('vrcx_base_url');
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => str_repeat('B', 43).'='])
+            ->assertSessionHasErrors('vrcx_credentials_ciphertext');
+
+        $this->assertNull($user->refresh()->vrcx_credentials_ciphertext);
+        $this->assertSame('vrcx_key_secret', $user->vrcx_api_key);
+    }
+
+    public function test_sealed_credentials_sync_only_with_the_credential_key_and_never_in_the_background(): void
+    {
+        Queue::fake();
+        [$user, $definition] = $this->configuredOwner();
+        $connection = $this->link($user, $definition, self::ALICE);
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
+        $user->refresh();
+        $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60)]);
+
+        app(VrcxSyncService::class)->maybeQueue($user);
+        Queue::assertNothingPushed();
+
+        $this->actingAs($user)->postJson('/settings/vrcx/sync')->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'));
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => str_repeat('B', 43).'='])->assertStatus(422);
+        $this->assertSame(0, ConnectionVrchatProfile::where('connection_id', $connection->id)->count());
+
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::CK])->assertOk()->assertJson(['sealed' => true]);
+        $this->assertSame('Alice', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->display_name);
+    }
+
+    public function test_changing_other_settings_keeps_sealed_credentials_and_opting_out_restores_server_encrypted_ones(): void
+    {
+        [$user, $definition] = $this->configuredOwner();
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
+        $blob = $user->refresh()->vrcx_credentials_ciphertext;
+
+        // A plain value sent to a sealed account is ignored, not stored.
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://evil.example.test', 'vrcx_api_key' => 'plain', 'vrchat_user_id_definition_id' => $definition->id])->assertRedirect();
+        $user->refresh();
+        $this->assertSame($blob, $user->vrcx_credentials_ciphertext);
+        $this->assertNull($user->vrcx_base_url);
+        $this->assertNull($user->vrcx_api_key);
+
+        $this->fakeSpec();
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_unseal' => true, 'vrcx_base_url' => 'https://vrcx.example.test', 'vrcx_api_key' => 'plain-again'])->assertRedirect()->assertSessionHasNoErrors();
+        $user->refresh();
+        $this->assertNull($user->vrcx_credentials_ciphertext);
+        $this->assertSame('plain-again', $user->vrcx_api_key);
+
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
+        $this->actingAs($user)->delete('/settings/vrcx')->assertRedirect();
+        $this->assertNull($user->refresh()->vrcx_credentials_ciphertext);
     }
 
     public function test_everything_stored_is_encrypted_at_rest(): void

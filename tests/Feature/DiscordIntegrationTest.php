@@ -9,6 +9,7 @@ use App\Models\ConnectionAttributeValue;
 use App\Models\DiscordFriend;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
+use App\Services\Crypto\SealedCredential;
 use App\Services\Discord\DiscordClient;
 use App\Services\Discord\DiscordSyncService;
 use App\Support\DiscordUserId;
@@ -34,6 +35,9 @@ class DiscordIntegrationTest extends TestCase
     private const LINKED = '100000000000000002';
 
     private const NEW = '100000000000000003';
+
+    /** The 32-byte key of this credential as the browser would send it with a request (base64). */
+    private const CK = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
 
     private const ACCESS = 'access-token-secret-xyz';
 
@@ -321,10 +325,80 @@ class DiscordIntegrationTest extends TestCase
         $this->actingAs($user)->withSession(['discord_oauth_state' => 'good'])
             ->get('/settings/discord/callback?code=abc&state=good')->assertRedirect(route('settings.edit', ['tab' => 'discord']));
 
+        // The redirect leaves no moment to seal: nothing is stored on the user until the browser sends its key.
         $user->refresh();
-        $this->assertSame(self::ACCESS, $user->discord_access_token);
-        $this->assertSame('The Owner', $user->discord_account_name);
+        $this->assertNull($user->discord_access_token);
+        $this->assertNull($user->discord_credentials_ciphertext);
+        $this->assertTrue(app(DiscordSyncService::class)->hasPendingSeal($user));
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/oauth2/token') && $r['code'] === 'abc' && $r['grant_type'] === 'authorization_code');
+
+        $this->actingAs($user)->postJson(route('settings.discord.seal'), ['credential_key' => self::CK])
+            ->assertOk()->assertJson(['connected' => true, 'sealed' => true, 'seal_pending' => false, 'account_name' => 'The Owner']);
+
+        $user->refresh();
+        $this->assertSame(['access' => self::ACCESS, 'refresh' => self::REFRESH], SealedCredential::openJson($user->discord_credentials_ciphertext, self::CK));
+        $this->assertNull(DB::table('users')->where('id', $user->id)->value('discord_access_token'));
+        $this->assertNull(DB::table('users')->where('id', $user->id)->value('discord_refresh_token'));
+        $this->assertStringNotContainsString(self::ACCESS, (string) DB::table('users')->where('id', $user->id)->value('discord_credentials_ciphertext'));
+        $this->assertArrayNotHasKey('discord_credentials_ciphertext', $user->toArray());
+        $this->assertSame('The Owner', $user->discord_account_name);
+        $this->assertNotNull($user->discord_token_expires_at);
+    }
+
+    public function test_a_waiting_grant_is_sealed_once_and_only_with_a_good_key(): void
+    {
+        $user = $this->owner(connected: false);
+        Http::fake([
+            'discord.com/api/v10/oauth2/token' => Http::response(['access_token' => self::ACCESS, 'refresh_token' => self::REFRESH, 'expires_in' => 604800, 'scope' => 'relationships.read identify']),
+            'discord.com/api/v10/users/@me' => Http::response(['id' => '5', 'username' => 'owner', 'global_name' => 'The Owner']),
+        ]);
+        $this->actingAs($user)->withSession(['discord_oauth_state' => 'good'])->get('/settings/discord/callback?code=abc&state=good');
+
+        // The waiting copy is server-encrypted, never plaintext, and a bad key does not store anything.
+        $this->assertStringNotContainsString(self::ACCESS, (string) Cache::get("discord-pending-seal:{$user->id}"));
+        $this->actingAs($user)->postJson(route('settings.discord.seal'), ['credential_key' => 'short'])->assertStatus(422);
+
+        $this->actingAs($user)->postJson(route('settings.discord.seal'), ['credential_key' => self::CK])->assertOk();
+        // Used up: a second seal (or another user's) finds nothing.
+        $this->actingAs($user)->postJson(route('settings.discord.seal'), ['credential_key' => self::CK])->assertStatus(422);
+        $this->actingAs($this->owner(connected: false))->postJson(route('settings.discord.seal'), ['credential_key' => self::CK])->assertStatus(422);
+    }
+
+    public function test_a_sealed_grant_needs_the_credential_key_to_sync_and_a_refresh_is_sealed_again(): void
+    {
+        $user = $this->owner(connected: false);
+        $user->forceFill([
+            'discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => 'old-access', 'refresh' => self::REFRESH], self::CK),
+            'discord_token_expires_at' => now()->subMinute(),
+            'discord_account_name' => 'Owner',
+        ])->save();
+        Http::fake([
+            'discord.com/api/v10/oauth2/token' => Http::response(['access_token' => 'new-access', 'refresh_token' => 'new-refresh', 'expires_in' => 604800, 'scope' => 'relationships.read identify']),
+            'discord.com/api/v10/users/@me/relationships' => Http::response([]),
+        ]);
+
+        $this->actingAs($user)->postJson(route('settings.discord.sync'))->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'));
+        $this->actingAs($user)->postJson(route('settings.discord.sync'), ['credential_key' => str_repeat('B', 43).'='])->assertStatus(422);
+        Http::assertNothingSent();
+
+        $this->actingAs($user)->postJson(route('settings.discord.sync'), ['credential_key' => self::CK])->assertOk();
+
+        $user->refresh();
+        $this->assertSame(['access' => 'new-access', 'refresh' => 'new-refresh'], SealedCredential::openJson($user->discord_credentials_ciphertext, self::CK));
+        $this->assertNull($user->discord_access_token);
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/relationships') && $r->hasHeader('Authorization', 'Bearer new-access'));
+    }
+
+    public function test_a_sealed_grant_gets_no_background_sync(): void
+    {
+        Queue::fake();
+        $user = $this->owner(connected: false);
+        $user->forceFill(['discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => 'a', 'refresh' => 'r'], self::CK)])->save();
+
+        app(DiscordSyncService::class)->maybeQueue($user->refresh());
+
+        Queue::assertNothingPushed();
     }
 
     public function test_the_callback_rejects_a_wrong_state_and_a_grant_without_the_friends_scope(): void
@@ -340,6 +414,7 @@ class DiscordIntegrationTest extends TestCase
         $this->actingAs($user)->withSession(['discord_oauth_state' => 'good'])
             ->get('/settings/discord/callback?code=abc&state=good')->assertSessionHasErrors('discord');
         $this->assertNull($user->refresh()->discord_access_token);
+        $this->assertFalse(app(DiscordSyncService::class)->hasPendingSeal($user));
     }
 
     public function test_disconnecting_revokes_and_forgets_the_grant_but_keeps_friends(): void

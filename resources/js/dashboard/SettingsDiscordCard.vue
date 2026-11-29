@@ -5,15 +5,19 @@
  * Connections page and linked to connections, and picks which custom field holds
  * a connection's Discord user id(s): an identifier or identifier list.
  *
- * §0.2 tier (server-readable, APP_KEY-encrypted at rest): the server holds the
- * OAuth tokens and fetches the friend list itself. Field labels are §0.1 E2EE,
+ * The OAuth tokens are sealed in this browser (§0.1, sealedCredentials.ts): Discord's redirect
+ * lands on the server, which keeps the fresh grant for a few minutes until this card sends the key that seals it
+ * (sealPending below); after that the server stores an opaque blob and only gets the key with a request that needs it
+ * (a sync), so syncing takes an unlocked vault and never runs in the background. Field labels are §0.1 E2EE,
  * hence the vault gate. The field is saved through the same endpoint as the
  * VRChat settings (it is shared with the Discord ids VRCX learns).
  */
 import { router, useForm, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import { BButton, BFormGroup, BFormSelect } from 'bootstrap-vue-next';
-import { computed, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { credentialKeyFor, ensureVaultUnlocked, withCredentialKey } from './sealedCredentials';
+import { isVaultUnlocked } from './vault';
 import { decryptString } from '../crypto';
 import { rawPreview } from './rawCiphertext';
 import { useVault } from './useVault';
@@ -28,6 +32,9 @@ const props = defineProps<{
     /** The server has a Discord app configured at all. */
     available: boolean;
     connected: boolean;
+    sealed?: boolean;
+    /** Discord just sent the owner back: this card must send the key that seals the grant. */
+    seal_pending?: boolean;
     account_name: string | null;
     synced_at: string | null;
     user_id_definition_id: string | null;
@@ -66,8 +73,37 @@ function saveField(): void {
   });
 }
 
-function disconnect(): void {
-  router.delete('/settings/discord', { preserveScroll: true });
+/** After the OAuth redirect: seals the grant the server is holding with a key from the vault. */
+const sealing = ref(false);
+const sealError = ref<string | null>(null);
+
+async function sealPending(): Promise<void> {
+  sealing.value = true;
+  sealError.value = null;
+
+  try {
+    if (!(await ensureVaultUnlocked())) {
+      sealError.value = 'Unlock your vault to finish connecting Discord: the connection is sealed with it. Connect again if this takes more than a few minutes.';
+      return;
+    }
+
+    await axios.post('/settings/discord/seal', { credential_key: await credentialKeyFor('discord') });
+    router.reload({ only: ['discord'] });
+  } catch (error) {
+    sealError.value = axios.isAxiosError(error) ? (error.response?.data?.message ?? 'Could not seal the connection.') : 'Could not seal the connection.';
+  } finally {
+    sealing.value = false;
+  }
+}
+
+onMounted(() => {
+  if (props.discord.seal_pending) void sealPending();
+});
+
+async function disconnect(): Promise<void> {
+  // With the vault open the server can also revoke the grant at Discord; locked, it only forgets it.
+  const data = props.discord.sealed && isVaultUnlocked() ? await withCredentialKey('discord') : {};
+  router.delete('/settings/discord', { data, preserveScroll: true });
 }
 
 const syncing = ref(false);
@@ -86,7 +122,12 @@ async function syncNow(): Promise<void> {
   syncResult.value = null;
 
   try {
-    const { data } = await axios.post('/settings/discord/sync');
+    if (!(await ensureVaultUnlocked())) {
+      syncResult.value = { ok: false, text: 'Unlock your vault to sync: your Discord connection is sealed with it.' };
+      return;
+    }
+
+    const { data } = await axios.post('/settings/discord/sync', props.discord.sealed ? await withCredentialKey('discord') : {});
     syncResult.value = {
       ok: true,
       text: data.ran
@@ -175,10 +216,19 @@ const syncedAt = computed(() => (props.discord.synced_at ? new Date(props.discor
       refreshes anyone's avatar or name. To refresh those, press <strong>Sync now</strong> here, or <strong>Sync</strong> on a connection's Discord card.
     </p>
     <p class="small text-muted">
-      This data is <strong>not</strong> end-to-end encrypted: the server asks Discord for your friend list (the <code>identify</code> and
-      <code>relationships.read</code> permissions) and stores the access tokens and the friends it saw encrypted at rest with the app key.
+      The server asks Discord for your friend list (the <code>identify</code> and <code>relationships.read</code> permissions) and stores the
+      friends it saw encrypted at rest with the app key. Your access tokens are sealed by your browser with your vault: the server stores a blob it
+      cannot open on its own, and each time you sync your browser sends the key that opens it for that one request. (Right after you connect, the
+      fresh tokens wait on the server for a few minutes, encrypted with the app key, until your browser seals them.) That means syncing needs your
+      vault unlocked and never happens in the background, and if you lose your master password you will have to connect again.
       Your connections' names stay end-to-end encrypted, so your browser does the matching and creating. You can disconnect at any time,
-      which also revokes the access at Discord.
+      which also revokes the access at Discord (with your vault unlocked).
+    </p>
+
+    <p v-if="sealing" class="small text-muted">Sealing the connection with your vault…</p>
+    <p v-if="sealError" class="small text-danger">
+      {{ sealError }}
+      <BButton v-if="discord.seal_pending" size="sm" variant="outline-secondary" @click="sealPending">Try again</BButton>
     </p>
 
     <p v-if="!discord.available" class="small text-warning mb-0">Discord is not set up on this server, so it cannot be connected.</p>
@@ -211,7 +261,7 @@ const syncedAt = computed(() => (props.discord.synced_at ? new Date(props.discor
           </BButton>
           <BButton size="sm" variant="outline-secondary" href="/settings/discord/connect">Reconnect</BButton>
           <BButton size="sm" variant="outline-danger" @click="disconnect">Disconnect</BButton>
-          <span v-if="syncedAt" class="small text-muted">Last synced {{ syncedAt }}</span>
+          <span class="small" :class="syncedAt ? 'text-muted' : 'text-warning-emphasis'">{{ syncedAt ? `Last synced ${syncedAt}` : 'Not synced yet' }}</span>
         </template>
         <BButton v-else size="sm" variant="primary" href="/settings/discord/connect">Connect Discord</BButton>
       </div>

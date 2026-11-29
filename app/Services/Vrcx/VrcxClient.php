@@ -5,6 +5,8 @@ namespace App\Services\Vrcx;
 use App\Models\User;
 use App\Services\Calendar\CalendarUrlGuard;
 use App\Services\Calendar\UnsafeCalendarUrlException;
+use App\Services\Crypto\SealedCredential;
+use App\Services\Crypto\SealedCredentialException;
 use App\Support\VrchatUserId;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
@@ -46,14 +48,41 @@ final class VrcxClient
     public function __construct(private readonly string $baseUrl, private readonly string $apiKey, private readonly int $timeout = 15) {}
 
     /** @param  int  $timeout  Seconds per request; short for calls made while the owner waits on a save. */
-    public static function forUser(User $user, int $timeout = 15): ?self
+    public static function forUser(User $user, int $timeout = 15, ?string $credentialKey = null): ?self
     {
-        $baseUrl = $user->vrcx_base_url;
-        $apiKey = $user->vrcx_api_key;
+        $credentials = self::credentialsOf($user, $credentialKey);
 
-        return $baseUrl === null || $baseUrl === '' || $apiKey === null || $apiKey === ''
-            ? null
-            : new self(self::normalizeBaseUrl($baseUrl), $apiKey, $timeout);
+        return $credentials === null ? null : new self(self::normalizeBaseUrl($credentials['base_url']), $credentials['api_key'], $timeout);
+    }
+
+    /**
+     * The server URL and key to use for this request: opened with the credential key the browser sent when the owner
+     * chose to seal them (§0.1), otherwise the server-encrypted ones. Null when there are none, or the sealed ones
+     * cannot be opened (no key, wrong key).
+     *
+     * @return array{base_url: string, api_key: string}|null
+     */
+    public static function credentialsOf(User $user, ?string $credentialKey = null): ?array
+    {
+        if ($user->vrcx_credentials_ciphertext !== null) {
+            if ($credentialKey === null || $credentialKey === '') {
+                return null;
+            }
+
+            try {
+                $opened = SealedCredential::openJson($user->vrcx_credentials_ciphertext, $credentialKey);
+            } catch (SealedCredentialException) {
+                return null;
+            }
+
+            $baseUrl = (string) ($opened['base_url'] ?? '');
+            $apiKey = (string) ($opened['api_key'] ?? '');
+        } else {
+            $baseUrl = (string) $user->vrcx_base_url;
+            $apiKey = (string) $user->vrcx_api_key;
+        }
+
+        return $baseUrl === '' || $apiKey === '' ? null : ['base_url' => $baseUrl, 'api_key' => $apiKey];
     }
 
     /** Accepts the server root, its /api/v1 prefix, or the openapi.json URL pasted as-is. */

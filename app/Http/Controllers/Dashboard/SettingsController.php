@@ -11,6 +11,7 @@ use App\Services\Calendar\HighlightMatcher;
 use App\Services\Calendar\HighlightWordsResolver;
 use App\Services\Calendar\IcsParser;
 use App\Services\Discord\DiscordClient;
+use App\Services\Discord\DiscordSyncService;
 use App\Services\Telegram\TelegramClient;
 use App\Support\FieldFeatures;
 use Illuminate\Http\RedirectResponse;
@@ -149,6 +150,9 @@ class SettingsController extends Controller
                     'color_key' => $source->category?->color_key,
                 ])->values(),
             'vrcx' => [
+                // Sealed in the browser (opt-in): the owner's browser opens the blob, the server sends no values.
+                'sealed' => $user->vrcx_credentials_ciphertext !== null,
+                'credentials_ciphertext' => $user->vrcx_credentials_ciphertext,
                 'base_url' => $user->vrcx_base_url,
                 // Shown back to the owner verbatim, like the calendar URL below: the server can decrypt it either way.
                 'api_key' => $user->vrcx_api_key,
@@ -161,7 +165,10 @@ class SettingsController extends Controller
             // §0.2 tier: only whether a grant exists and whose it is. The tokens themselves never leave the server.
             'discord' => [
                 'available' => DiscordClient::isConfigured(),
-                'connected' => $user->discord_refresh_token !== null,
+                'connected' => $user->discord_refresh_token !== null || $user->discord_credentials_ciphertext !== null,
+                'sealed' => $user->discord_credentials_ciphertext !== null,
+                'legacy' => $user->discord_refresh_token !== null && $user->discord_credentials_ciphertext === null,
+                'seal_pending' => app(DiscordSyncService::class)->hasPendingSeal($user),
                 'account_name' => $user->discord_account_name,
                 'synced_at' => $user->discord_synced_at?->toIso8601String(),
                 'user_id_definition_id' => $user->discord_user_id_definition_id,
@@ -170,14 +177,19 @@ class SettingsController extends Controller
             // `available` is false unless the operator set up the Telegram sidecar; the card is then not shown.
             'telegram' => [
                 'available' => TelegramClient::isConfigured(),
-                'connected' => $user->telegram_session !== null,
+                'connected' => $user->telegram_session !== null || $user->telegram_session_ciphertext !== null,
+                'sealed' => $user->telegram_session_ciphertext !== null,
+                'legacy' => $user->telegram_session !== null && $user->telegram_session_ciphertext === null,
                 'account_name' => $user->telegram_account_name,
                 'synced_at' => $user->telegram_synced_at?->toIso8601String(),
                 'user_id_definition_id' => $user->telegram_user_id_definition_id,
             ],
-            // §0.2 tier: only whether a key exists and whose profile it reads. The API key itself never leaves the server.
+            // The API key is sealed in the browser (§0.1) and never sent back: only whether one exists, whether it is
+            // sealed yet ('legacy' = still server-encrypted, the browser seals it on next unlock), and whose profile it reads.
             'steam' => [
-                'connected' => $user->steam_api_key !== null,
+                'connected' => $user->steam_api_key !== null || $user->steam_api_key_ciphertext !== null,
+                'sealed' => $user->steam_api_key_ciphertext !== null,
+                'legacy' => $user->steam_api_key !== null && $user->steam_api_key_ciphertext === null,
                 'account_name' => $user->steam_account_name,
                 'steam_id' => $user->steam_id,
                 'synced_at' => $user->steam_synced_at?->toIso8601String(),

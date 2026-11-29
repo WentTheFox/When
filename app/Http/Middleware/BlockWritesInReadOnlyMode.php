@@ -26,6 +26,8 @@ class BlockWritesInReadOnlyMode
     protected const READING_POST_PATTERNS = [
         'login/lookup',
         'settings/calendar/preview',
+        // Only hands the owner their own legacy credentials to seal; nothing is written.
+        'settings/credentials/legacy',
         // Session-only (no database writes): locking and idle pings must keep working.
         'dashboard/vault/wrap-key',
         'dashboard/vault/wrap-key/*',

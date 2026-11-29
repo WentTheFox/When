@@ -8,6 +8,7 @@
 import axios from 'axios';
 import { BButton } from 'bootstrap-vue-next';
 import { computed, ref } from 'vue';
+import { optionalCredentialKey } from './sealedCredentials';
 import { formatDuration, type VrchatProfile, type VrchatStay, type VrchatSummary } from './vrchat';
 
 const props = defineProps<{
@@ -36,7 +37,7 @@ async function syncNow(): Promise<void> {
   syncError.value = '';
 
   try {
-    const { data } = await axios.post<VrchatSummary & { ran: boolean; warnings?: string[] }>(`/dashboard/connections/${props.connectionId}/vrchat/sync`);
+    const { data } = await axios.post<VrchatSummary & { ran: boolean; warnings?: string[] }>(`/dashboard/connections/${props.connectionId}/vrchat/sync`, await optionalCredentialKey('vrcx'));
     syncWarnings.value = data.warnings ?? [];
     emit('synced', data);
     if (staysOpen.value) await loadStays();

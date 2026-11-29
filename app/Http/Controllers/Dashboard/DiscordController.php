@@ -58,12 +58,26 @@ class DiscordController extends Controller
             return $back->withErrors(['discord' => $e->getMessage()]);
         }
 
-        return $back->with('status', 'Discord connected.');
+        return $back->with('status', 'Discord connected. Sealing the connection with your vault…');
+    }
+
+    /** The browser's answer to the callback: the key that seals the grant Discord just handed over. */
+    public function seal(Request $request): JsonResponse
+    {
+        $data = $request->validate(['credential_key' => ['required', 'string', 'size:44']]);
+
+        try {
+            $this->sync->sealPending($request->user(), $data['credential_key']);
+        } catch (DiscordException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($this->sync->summary($request->user()->refresh()));
     }
 
     public function destroy(Request $request): RedirectResponse
     {
-        $this->sync->disconnect($request->user());
+        $this->sync->disconnect($request->user(), $request->string('credential_key')->toString() ?: null);
 
         return back()->with('status', 'Disconnected from Discord.');
     }
@@ -75,7 +89,7 @@ class DiscordController extends Controller
         $user = $request->user();
 
         try {
-            $ran = $this->sync->sync($user);
+            $ran = $this->sync->sync($user, credentialKey: $request->string('credential_key')->toString() ?: null);
         } catch (DiscordException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

@@ -48,13 +48,36 @@ class VrcxSyncService
 
     public function isConfigured(User $user): bool
     {
-        return $user->vrchat_user_id_definition_id !== null && VrcxClient::forUser($user) !== null;
+        return $user->vrchat_user_id_definition_id !== null && ($this->isSealed($user) || VrcxClient::forUser($user) !== null);
+    }
+
+    /** The owner chose to seal the server URL and key in the browser (§0.1): no background sync, the vault must be unlocked. */
+    public function isSealed(User $user): bool
+    {
+        return $user->vrcx_credentials_ciphertext !== null;
+    }
+
+    /** @throws VrcxException */
+    private function clientFor(User $user, int $timeout, ?string $credentialKey): ?VrcxClient
+    {
+        if ($this->isSealed($user) && ($credentialKey === null || $credentialKey === '')) {
+            throw new VrcxException('Unlock your vault to use your VRCX connection.');
+        }
+
+        $client = VrcxClient::forUser($user, $timeout, $credentialKey);
+
+        if ($client === null && $this->isSealed($user)) {
+            throw new VrcxException('Your vault could not unlock the VRCX connection. Save the server and key again in Settings.');
+        }
+
+        return $client;
     }
 
     /** Queues a background sync if this owner's data is stale and nobody tried recently. */
     public function maybeQueue(User $user): void
     {
-        if (! $this->isConfigured($user)) {
+        // Sealed credentials cannot be opened without the owner present: no background sync for them.
+        if (! $this->isConfigured($user) || $this->isSealed($user)) {
             return;
         }
 
@@ -70,9 +93,9 @@ class VrcxSyncService
      *
      * @throws VrcxException
      */
-    public function sync(User $user): bool
+    public function sync(User $user, ?string $credentialKey = null): bool
     {
-        $client = VrcxClient::forUser($user);
+        $client = $this->clientFor($user, 15, $credentialKey);
         $definitionId = $user->vrchat_user_id_definition_id;
 
         if ($client === null || $definitionId === null) {
@@ -257,9 +280,9 @@ class VrcxSyncService
      *
      * @throws VrcxException
      */
-    public function refreshConnection(User $user, Connection $connection): void
+    public function refreshConnection(User $user, Connection $connection, ?string $credentialKey = null): void
     {
-        $client = VrcxClient::forUser($user);
+        $client = $this->clientFor($user, 15, $credentialKey);
         $definitionId = $user->vrchat_user_id_definition_id;
 
         if ($client === null || $definitionId === null) {
@@ -349,7 +372,9 @@ class VrcxSyncService
     public function syncConnection(User $user, Connection $connection): bool
     {
         $definitionId = $user->vrchat_user_id_definition_id;
-        $client = VrcxClient::forUser($user, 8);
+
+        // Best effort on a connection save, which does not carry the credential key: sealed ones are left to the card's own Sync button.
+        $client = $this->isSealed($user) ? null : VrcxClient::forUser($user, 8);
 
         if ($client === null || $definitionId === null) {
             return false;
@@ -670,7 +695,7 @@ class VrcxSyncService
      * What the Connections page shows: per connection, each linked account's
      * profile and stats.
      *
-     * @return array{configured: bool, synced_at: ?string, auto_create_friends: bool, pending_friends: int, field: array{id: string, type: string}|null, friends_source_id: ?string, highlight_field_id: ?string, discord_field_id: ?string, profiles: array<string, list<array<string, mixed>>>}
+     * @return array{configured: bool, sealed: bool, synced_at: ?string, auto_create_friends: bool, pending_friends: int, field: array{id: string, type: string}|null, friends_source_id: ?string, highlight_field_id: ?string, discord_field_id: ?string, profiles: array<string, list<array<string, mixed>>>}
      */
     public function summary(User $user): array
     {
@@ -688,6 +713,7 @@ class VrcxSyncService
 
         return [
             'configured' => $this->isConfigured($user),
+            'sealed' => $this->isSealed($user),
             'auto_create_friends' => $user->vrcx_auto_create_friends,
             // Friends waiting for the browser to create their connection (it alone can encrypt a name).
             'pending_friends' => $user->vrcx_auto_create_friends

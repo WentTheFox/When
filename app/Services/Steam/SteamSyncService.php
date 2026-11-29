@@ -7,6 +7,8 @@ use App\Models\ConnectionAttributeValue;
 use App\Models\SteamFriend;
 use App\Models\User;
 use App\Services\Calendar\HighlightWordsResolver;
+use App\Services\Crypto\SealedCredential;
+use App\Services\Crypto\SealedCredentialException;
 use App\Support\SteamUserId;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -38,7 +40,40 @@ class SteamSyncService
 
     public function isConnected(User $user): bool
     {
-        return $user->steam_api_key !== null && $user->steam_id !== null;
+        return $this->hasKey($user) && $user->steam_id !== null;
+    }
+
+    /** A key is stored, sealed in the browser (§0.1) or, for an owner who has not moved it over yet, server-encrypted. */
+    public function hasKey(User $user): bool
+    {
+        return $user->steam_api_key_ciphertext !== null || $user->steam_api_key !== null;
+    }
+
+    public function isSealed(User $user): bool
+    {
+        return $user->steam_api_key_ciphertext !== null;
+    }
+
+    /**
+     * The API key for this request: opened with the credential key the browser sent, or the legacy server-encrypted one.
+     *
+     * @throws SteamException
+     */
+    private function keyFor(User $user, ?string $credentialKey): string
+    {
+        if ($user->steam_api_key_ciphertext === null) {
+            return (string) $user->steam_api_key;
+        }
+
+        if ($credentialKey === null || $credentialKey === '') {
+            throw new SteamException('Unlock your vault to use your Steam connection.');
+        }
+
+        try {
+            return SealedCredential::open($user->steam_api_key_ciphertext, $credentialKey);
+        } catch (SealedCredentialException) {
+            throw new SteamException('Your vault could not unlock the Steam connection. Reconnect Steam in Settings.');
+        }
     }
 
     public function isConfigured(User $user): bool
@@ -49,7 +84,8 @@ class SteamSyncService
     /** Queues a background sync (new people only) if this owner's friends list is stale and nobody tried recently. */
     public function maybeQueue(User $user): void
     {
-        if (! $this->isConfigured($user)) {
+        // A sealed key cannot be opened without the owner present: no background sync for it.
+        if (! $this->isConfigured($user) || $this->isSealed($user)) {
             return;
         }
 
@@ -66,7 +102,7 @@ class SteamSyncService
      *
      * @throws SteamException
      */
-    public function connect(User $user, string $apiKey, string $profile): void
+    public function connect(User $user, string $sealedKey, string $credentialKey, string $profile): void
     {
         $parsed = SteamUserId::parseProfile($profile);
 
@@ -74,13 +110,25 @@ class SteamSyncService
             throw new SteamException('Enter your SteamID64, your steamcommunity.com profile URL or your custom profile name.');
         }
 
+        $apiKey = $this->openSealed($sealedKey, $credentialKey);
         $id = $parsed['id'] ?? $this->client->resolveVanity($apiKey, (string) $parsed['vanity']);
 
         if ($id === null) {
             throw new SteamException('No Steam profile with that custom name.');
         }
 
-        $this->storeConnection($user, $apiKey, $id);
+        $this->storeConnection($user, $apiKey, $sealedKey, $id);
+    }
+
+    /** @throws SteamException */
+    private function openSealed(string $sealedKey, string $credentialKey): string
+    {
+        try {
+            // Steam accepts either case; one canonical form is what gets compared and sent.
+            return strtoupper(SealedCredential::open($sealedKey, $credentialKey));
+        } catch (SealedCredentialException) {
+            throw new SteamException('Your vault could not seal the Steam key. Unlock it and try again.');
+        }
     }
 
     /**
@@ -89,7 +137,7 @@ class SteamSyncService
      *
      * @throws SteamException
      */
-    private function storeConnection(User $user, string $apiKey, string $id): void
+    private function storeConnection(User $user, string $apiKey, string $sealedKey, string $id): void
     {
         $me = $this->client->summaries($apiKey, [$id])[$id] ?? null;
 
@@ -101,7 +149,9 @@ class SteamSyncService
         $this->client->friends($apiKey, $id);
 
         $user->forceFill([
-            'steam_api_key' => $apiKey,
+            'steam_api_key_ciphertext' => $sealedKey,
+            // The server-encrypted copy is gone for good: only the browser can open the key now.
+            'steam_api_key' => null,
             'steam_id' => $id,
             'steam_account_name' => $me['name'],
             'steam_synced_at' => null,
@@ -141,6 +191,7 @@ class SteamSyncService
         $user->forceFill([
             'steam_id' => $id,
             'steam_api_key' => null,
+            'steam_api_key_ciphertext' => null,
             'steam_account_name' => null,
             'steam_synced_at' => null,
         ])->save();
@@ -149,7 +200,7 @@ class SteamSyncService
     /** Signed in through Steam but no key yet: the next step is saveKey. */
     public function awaitsKey(User $user): bool
     {
-        return $user->steam_id !== null && $user->steam_api_key === null;
+        return $user->steam_id !== null && ! $this->hasKey($user);
     }
 
     /**
@@ -157,13 +208,13 @@ class SteamSyncService
      *
      * @throws SteamException
      */
-    public function saveKey(User $user, string $apiKey): void
+    public function saveKey(User $user, string $sealedKey, string $credentialKey): void
     {
         if (! $this->awaitsKey($user)) {
             throw new SteamException('Sign in through Steam first.');
         }
 
-        $this->storeConnection($user, $apiKey, (string) $user->steam_id);
+        $this->storeConnection($user, $this->openSealed($sealedKey, $credentialKey), $sealedKey, (string) $user->steam_id);
     }
 
     private function openIdReturnTo(string $state): string
@@ -188,7 +239,7 @@ class SteamSyncService
      *
      * @throws SteamException
      */
-    public function sync(User $user, bool $onlyNew = false): bool
+    public function sync(User $user, bool $onlyNew = false, ?string $credentialKey = null): bool
     {
         if (! $this->isConnected($user)) {
             throw new SteamException('Connect your Steam account in Settings first.');
@@ -206,7 +257,7 @@ class SteamSyncService
 
         try {
             try {
-                $this->store($user, (string) $user->steam_api_key, (string) $user->steam_id, $onlyNew);
+                $this->store($user, $this->keyFor($user, $credentialKey), (string) $user->steam_id, $onlyNew);
             } catch (SteamException $e) {
                 // The key is gone for good: forget it so the owner is asked for a new one, rather than retrying forever.
                 if ($e->keyRejected) {
@@ -399,7 +450,7 @@ class SteamSyncService
     /**
      * What the Connections and Settings pages show. Never the API key.
      *
-     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
+     * @return array{connected: bool, sealed: bool, legacy: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -409,6 +460,10 @@ class SteamSyncService
 
         return [
             'connected' => $this->isConnected($user),
+            // Sealed in the browser: syncing needs the vault unlocked (no automatic background sync).
+            'sealed' => $this->isSealed($user),
+            // Still server-encrypted (connected before sealing existed): the browser should seal it on next unlock.
+            'legacy' => $user->steam_api_key !== null && $user->steam_api_key_ciphertext === null,
             'configured' => $this->isConfigured($user),
             'account_name' => $user->steam_account_name,
             'steam_id' => $user->steam_id,
@@ -427,6 +482,7 @@ class SteamSyncService
     {
         $user->forceFill([
             'steam_api_key' => null,
+            'steam_api_key_ciphertext' => null,
             'steam_id' => null,
             'steam_account_name' => null,
             'steam_synced_at' => null,

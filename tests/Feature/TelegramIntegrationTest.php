@@ -9,6 +9,7 @@ use App\Models\ConnectionAttributeValue;
 use App\Models\TelegramFriend;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
+use App\Services\Crypto\SealedCredential;
 use App\Services\Telegram\TelegramSyncService;
 use App\Support\FieldFeatures;
 use App\Support\TelegramUserId;
@@ -49,6 +50,9 @@ class TelegramIntegrationTest extends TestCase
 
         config(['services.telegram.sidecar_url' => 'http://sidecar.test:8080', 'services.telegram.sidecar_token' => 'sidecar-token']);
     }
+
+    /** The 32-byte key of this credential as the browser would send it with a request (base64). */
+    private const CK = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
 
     private function owner(bool $connected = true): User
     {
@@ -133,18 +137,21 @@ class TelegramIntegrationTest extends TestCase
             ->assertOk()->assertJson(['code_sent' => true]);
         $factory->assertSent(fn (Request $r) => str_ends_with($r->url(), '/login/start') && $r['phone'] === '+306900000000' && $r->hasHeader('Authorization', 'Bearer sidecar-token'));
 
-        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12-345'])
+        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12-345', 'credential_key' => self::CK])
             ->assertOk()->assertJson(['needs_password' => true, 'connected' => false]);
         $factory->assertSent(fn (Request $r) => str_ends_with($r->url(), '/login/code') && $r['code'] === '12345' && $r['phone_code_hash'] === 'hash123' && $r['session'] === 'temp-session');
 
-        $response = $this->actingAs($user)->postJson('/settings/telegram/login/password', ['password' => 'two-step-pw'])
+        $response = $this->actingAs($user)->postJson('/settings/telegram/login/password', ['password' => 'two-step-pw', 'credential_key' => self::CK])
             ->assertOk()->assertJson(['needs_password' => false, 'connected' => true, 'account_name' => 'Fox Owner']);
         $factory->assertSent(fn (Request $r) => str_ends_with($r->url(), '/login/password') && $r['session'] === 'half-session');
 
         $this->assertStringNotContainsString(self::SESSION, $response->getContent());
-        $raw = DB::table('users')->where('id', $user->id)->value('telegram_session');
-        $this->assertNotSame(self::SESSION, $raw);
-        $this->assertSame(self::SESSION, Crypt::decryptString($raw));
+        // Sealed in the browser (§0.1): APP_KEY opens nothing, only the credential key the request carried does.
+        $raw = DB::table('users')->where('id', $user->id)->value('telegram_session_ciphertext');
+        $this->assertStringNotContainsString(self::SESSION, (string) $raw);
+        $this->assertSame(self::SESSION, SealedCredential::open($raw, self::CK));
+        $this->assertNull(DB::table('users')->where('id', $user->id)->value('telegram_session'));
+        $this->assertArrayNotHasKey('telegram_session_ciphertext', $user->refresh()->toArray());
         $this->assertNull(Cache::get("telegram-login:{$user->id}"));
     }
 
@@ -159,10 +166,10 @@ class TelegramIntegrationTest extends TestCase
         ]);
 
         $this->actingAs($user)->postJson('/settings/telegram/login/start', ['phone' => '+306900000000'])->assertOk();
-        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12345'])
+        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12345', 'credential_key' => self::CK])
             ->assertOk()->assertJson(['needs_password' => false, 'connected' => true]);
 
-        $this->assertSame(self::SESSION, $user->refresh()->telegram_session);
+        $this->assertSame(self::SESSION, SealedCredential::open($user->refresh()->telegram_session_ciphertext, self::CK));
     }
 
     public function test_a_wrong_code_shows_the_sidecars_message_and_keeps_the_login_open(): void
@@ -176,10 +183,10 @@ class TelegramIntegrationTest extends TestCase
         ]);
 
         $this->actingAs($user)->postJson('/settings/telegram/login/start', ['phone' => '+306900000000'])->assertOk();
-        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '99999'])
+        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '99999', 'credential_key' => self::CK])
             ->assertStatus(422)->assertJsonPath('message', 'That code is not right.');
 
-        $this->assertNull($user->refresh()->telegram_session);
+        $this->assertNull($user->refresh()->telegram_session_ciphertext);
         $this->assertNotNull(Cache::get("telegram-login:{$user->id}"));
     }
 
@@ -187,7 +194,7 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner(connected: false);
 
-        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12345'])
+        $this->actingAs($user)->postJson('/settings/telegram/login/code', ['code' => '12345', 'credential_key' => self::CK])
             ->assertStatus(422)->assertJsonPath('message', 'That login expired. Start again to get a new code.');
         Http::assertNothingSent();
     }
@@ -217,6 +224,35 @@ class TelegramIntegrationTest extends TestCase
         $this->assertSame('+306900000001', $old->phone);
         $this->assertTrue($old->is_mutual);
         $this->assertSame(self::PHOTO, $old->avatar_url);
+    }
+
+    public function test_a_sealed_session_syncs_with_the_credential_key_and_the_rotated_session_is_sealed_again(): void
+    {
+        $user = $this->owner(connected: false);
+        $user->forceFill(['telegram_session_ciphertext' => SealedCredential::seal(self::SESSION, self::CK), 'telegram_account_name' => 'Owner'])->save();
+        $this->fakeSidecar([self::OLD]);
+
+        $this->actingAs($user)->postJson('/settings/telegram/sync')->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'));
+        $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => str_repeat('B', 43).'='])->assertStatus(422);
+        $this->assertSame(0, TelegramFriend::where('user_id', $user->id)->count());
+
+        $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => self::CK])->assertOk();
+
+        $user->refresh();
+        $this->assertSame('rotated-session-2', SealedCredential::open($user->telegram_session_ciphertext, self::CK));
+        $this->assertNull($user->telegram_session);
+    }
+
+    public function test_a_sealed_session_gets_no_background_sync(): void
+    {
+        Queue::fake();
+        $user = $this->owner(connected: false);
+        $user->forceFill(['telegram_session_ciphertext' => SealedCredential::seal(self::SESSION, self::CK)])->save();
+
+        app(TelegramSyncService::class)->maybeQueue($user->refresh());
+
+        Queue::assertNothingPushed();
     }
 
     public function test_a_photo_that_is_not_an_inline_jpeg_or_was_not_asked_for_is_never_stored(): void
@@ -643,7 +679,7 @@ class TelegramIntegrationTest extends TestCase
 
         $props = $this->actingAs($user)->get(route('settings.edit'))->assertOk()->viewData('page')['props'];
 
-        $this->assertSame(['available' => true, 'connected' => true, 'account_name' => 'Owner', 'synced_at' => null, 'user_id_definition_id' => $user->telegram_user_id_definition_id], $props['telegram']);
+        $this->assertSame(['available' => true, 'connected' => true, 'sealed' => false, 'legacy' => true, 'account_name' => 'Owner', 'synced_at' => null, 'user_id_definition_id' => $user->telegram_user_id_definition_id], $props['telegram']);
         $this->assertStringNotContainsString(self::SESSION, json_encode($props));
     }
 }

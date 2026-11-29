@@ -230,6 +230,16 @@ use Illuminate\Support\Facades\Crypt;
  * @method static Builder<static>|User whereSteamSyncedAt($value)
  * @method static Builder<static>|User whereSteamUserIdDefinitionId($value)
  *
+ * @property string|null $discord_credentials_ciphertext
+ * @property string|null $telegram_session_ciphertext
+ * @property string|null $steam_api_key_ciphertext
+ * @property string|null $vrcx_credentials_ciphertext
+ *
+ * @method static Builder<static>|User whereDiscordCredentialsCiphertext($value)
+ * @method static Builder<static>|User whereSteamApiKeyCiphertext($value)
+ * @method static Builder<static>|User whereTelegramSessionCiphertext($value)
+ * @method static Builder<static>|User whereVrcxCredentialsCiphertext($value)
+ *
  * @mixin \Eloquent
  */
 class User extends Authenticatable
@@ -325,6 +335,11 @@ class User extends Authenticatable
         'telegram_session',
         // The owner's own Steam Web API key: decrypted only inside SteamClient calls, never serialized.
         'steam_api_key',
+        // Sealed in the browser (§0.1): opaque blobs the server can only open while a request carries the key.
+        'discord_credentials_ciphertext',
+        'telegram_session_ciphertext',
+        'steam_api_key_ciphertext',
+        'vrcx_credentials_ciphertext',
     ];
 
     /**

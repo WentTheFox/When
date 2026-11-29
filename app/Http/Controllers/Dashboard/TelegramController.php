@@ -36,11 +36,15 @@ class TelegramController extends Controller
 
     public function confirmCode(Request $request): JsonResponse
     {
-        $data = $request->validate(['code' => ['required', 'string', 'regex:/^[0-9\s\-]{3,12}$/']]);
+        $data = $request->validate([
+            'code' => ['required', 'string', 'regex:/^[0-9\s\-]{3,12}$/'],
+            // A new session is sealed in the browser: the key that seals it comes with the request that creates it.
+            'credential_key' => ['required', 'string', 'size:44'],
+        ]);
         $code = preg_replace('/\D+/', '', $data['code']) ?? '';
 
         try {
-            $needsPassword = $this->sync->confirmCode($request->user(), $code);
+            $needsPassword = $this->sync->confirmCode($request->user(), $code, $data['credential_key']);
         } catch (TelegramException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -50,10 +54,10 @@ class TelegramController extends Controller
 
     public function confirmPassword(Request $request): JsonResponse
     {
-        $data = $request->validate(['password' => ['required', 'string', 'max:256']]);
+        $data = $request->validate(['password' => ['required', 'string', 'max:256'], 'credential_key' => ['required', 'string', 'size:44']]);
 
         try {
-            $this->sync->confirmPassword($request->user(), $data['password']);
+            $this->sync->confirmPassword($request->user(), $data['password'], $data['credential_key']);
         } catch (TelegramException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -63,7 +67,7 @@ class TelegramController extends Controller
 
     public function destroy(Request $request): RedirectResponse
     {
-        $this->sync->disconnect($request->user());
+        $this->sync->disconnect($request->user(), $request->string('credential_key')->toString() ?: null);
 
         return back()->with('status', 'Disconnected from Telegram.');
     }
@@ -97,7 +101,7 @@ class TelegramController extends Controller
         $user = $request->user();
 
         try {
-            $ran = $this->sync->sync($user);
+            $ran = $this->sync->sync($user, credentialKey: $request->string('credential_key')->toString() ?: null);
         } catch (TelegramException $e) {
             // A revoked session was just forgotten: tell the page so it shows the login again.
             return response()->json(['message' => $e->getMessage(), 'reauth' => $e->authRevoked], 422);

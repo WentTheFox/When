@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\VrchatFriend;
 use App\Rules\SafeCalendarUrl;
+use App\Services\Crypto\SealedCredential;
+use App\Services\Crypto\SealedCredentialException;
 use App\Services\Vrcx\VrcxClient;
 use App\Services\Vrcx\VrcxException;
 use App\Services\Vrcx\VrcxSyncService;
@@ -14,6 +16,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -33,6 +36,12 @@ class VrcxController extends Controller
             'vrcx_base_url' => ['sometimes', 'nullable', 'url:http,https', 'max:500', new SafeCalendarUrl(anyPort: true)],
             // Blank keeps the stored key; it is replaced only by a new value.
             'vrcx_api_key' => ['sometimes', 'nullable', 'string', 'max:500'],
+            // Opt-in: the server URL and key sealed in the browser (§0.1) as JSON {base_url, api_key}, with the key that opens
+            // them for this request. The server checks them, stores only the sealed blob, and cannot sync in the background.
+            'vrcx_credentials_ciphertext' => ['sometimes', 'nullable', 'string', 'max:4000'],
+            'credential_key' => ['sometimes', 'nullable', 'string', 'size:44'],
+            // Opting back out: the plain base_url / api_key in this request replace the sealed ones.
+            'vrcx_unseal' => ['sometimes', 'boolean'],
             'vrcx_auto_create_friends' => ['sometimes', 'boolean'],
             // The source every connection made from a new friend is tied to; one of this owner's own, or none.
             'vrcx_friends_source_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_sources', 'id')
@@ -47,11 +56,48 @@ class VrcxController extends Controller
 
         /** @var User $user */
         $user = $request->user();
-        $before = [$user->vrcx_base_url, $user->vrcx_api_key, $user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id];
+        $before = [$user->vrcx_base_url, $user->vrcx_api_key, $user->vrcx_credentials_ciphertext, $user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id];
+
+        $credentialKey = $data['credential_key'] ?? null;
+        $sealedBlob = $data['vrcx_credentials_ciphertext'] ?? null;
+        $wasSealed = $user->vrcx_credentials_ciphertext !== null;
+        $unseal = $wasSealed && (bool) ($data['vrcx_unseal'] ?? false);
+        // Sealed credentials are only ever replaced by a sealed blob (or opted out of): plain ones in the request are ignored.
+        if ($wasSealed && ! $unseal) {
+            unset($data['vrcx_base_url'], $data['vrcx_api_key']);
+        }
 
         // Nothing on $user changes until every check has passed.
-        $newUrl = $user->vrcx_base_url;
+        $current = VrcxClient::credentialsOf($user, $credentialKey);
+        $newUrl = $current['base_url'] ?? $user->vrcx_base_url;
+        $newKey = $current['api_key'] ?? $user->vrcx_api_key;
         $urlChanged = false;
+        $newSealed = $wasSealed && ! $unseal ? $user->vrcx_credentials_ciphertext : null;
+
+        if ($sealedBlob !== null && $sealedBlob !== '') {
+            try {
+                $opened = SealedCredential::openJson($sealedBlob, (string) $credentialKey);
+            } catch (SealedCredentialException $e) {
+                throw ValidationException::withMessages(['vrcx_credentials_ciphertext' => $e->getMessage()]);
+            }
+
+            $openedUrl = (string) ($opened['base_url'] ?? '');
+            $openedKey = (string) ($opened['api_key'] ?? '');
+
+            // The same checks the plain field gets (it must be a safe, public http(s) address), on the opened value.
+            Validator::make(['vrcx_base_url' => $openedUrl], ['vrcx_base_url' => ['required', 'url:http,https', 'max:500', new SafeCalendarUrl(anyPort: true)]])->validate();
+
+            if ($openedKey === '' || strlen($openedKey) > 500) {
+                throw ValidationException::withMessages(['vrcx_credentials_ciphertext' => 'Enter the VRCX API key.']);
+            }
+
+            $normalized = VrcxClient::normalizeBaseUrl($openedUrl);
+            $urlChanged = $normalized !== $newUrl;
+            $newUrl = $normalized;
+            $newKey = $openedKey;
+            $newSealed = $sealedBlob;
+            unset($data['vrcx_base_url'], $data['vrcx_api_key']);
+        }
 
         if (array_key_exists('vrcx_base_url', $data)) {
             $baseUrl = $data['vrcx_base_url'] === null || $data['vrcx_base_url'] === ''
@@ -61,7 +107,9 @@ class VrcxController extends Controller
             $newUrl = $baseUrl;
         }
 
-        $newKey = ($data['vrcx_api_key'] ?? '') !== '' ? $data['vrcx_api_key'] : $user->vrcx_api_key;
+        if (($data['vrcx_api_key'] ?? '') !== '') {
+            $newKey = $data['vrcx_api_key'];
+        }
 
         $wasAutoCreating = (bool) $user->vrcx_auto_create_friends;
         $autoCreate = array_key_exists('vrcx_auto_create_friends', $data) ? (bool) $data['vrcx_auto_create_friends'] : $wasAutoCreating;
@@ -78,6 +126,10 @@ class VrcxController extends Controller
 
         // Only a new address, or a newly enabled feature, is probed; saving other fields never depends on VRCX being up.
         $enabling = $autoCreate && ! $wasAutoCreating;
+        if ($enabling && $newUrl === null && $wasSealed && $newSealed !== null) {
+            throw ValidationException::withMessages(['vrcx_auto_create_friends' => 'Unlock your vault to turn this on: the server address is sealed with it.']);
+        }
+
         if (($urlChanged || $enabling) && $newUrl !== null) {
             try {
                 VrcxClient::assertCompatible($newUrl, $autoCreate ? ['/api/v1/friends' => 'get'] : []);
@@ -86,8 +138,16 @@ class VrcxController extends Controller
             }
         }
 
-        $user->vrcx_base_url = $newUrl;
-        $user->vrcx_api_key = $newKey;
+        if ($newSealed !== null) {
+            // Sealed in the browser: the server-encrypted copies are gone, only the browser can open these.
+            $user->vrcx_credentials_ciphertext = $newSealed;
+            $user->vrcx_base_url = null;
+            $user->vrcx_api_key = null;
+        } else {
+            $user->vrcx_credentials_ciphertext = null;
+            $user->vrcx_base_url = $newUrl;
+            $user->vrcx_api_key = $newKey;
+        }
         $user->vrcx_auto_create_friends = $autoCreate;
         $user->vrchat_user_id_definition_id = $fieldId;
         $user->discord_user_id_definition_id = $discordFieldId;
@@ -96,14 +156,14 @@ class VrcxController extends Controller
         }
 
         // A different server, key or field means whatever was synced no longer reflects the settings.
-        if ($before !== [$user->vrcx_base_url, $user->vrcx_api_key, $user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id]) {
+        if ($before !== [$user->vrcx_base_url, $user->vrcx_api_key, $user->vrcx_credentials_ciphertext, $user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id]) {
             $user->vrcx_synced_at = null;
         }
 
         $user->save();
 
         // A newly chosen Discord field is filled from the Discord ids already learned, at once (no VRCX round trip).
-        $discordFilled = $user->discord_user_id_definition_id !== null && $user->discord_user_id_definition_id !== $before[3]
+        $discordFilled = $user->discord_user_id_definition_id !== null && $user->discord_user_id_definition_id !== $before[4]
             ? $this->sync->backfillDiscordField($user)
             : 0;
 
@@ -114,7 +174,7 @@ class VrcxController extends Controller
     public function destroy(Request $request): RedirectResponse
     {
         $user = $request->user();
-        $user->forceFill(['vrcx_base_url' => null, 'vrcx_api_key' => null, 'vrcx_synced_at' => null])->save();
+        $user->forceFill(['vrcx_base_url' => null, 'vrcx_api_key' => null, 'vrcx_credentials_ciphertext' => null, 'vrcx_synced_at' => null])->save();
 
         return back()->with('status', 'Disconnected from VRCX.');
     }
@@ -194,7 +254,7 @@ class VrcxController extends Controller
         $user = $request->user();
 
         try {
-            $ran = $this->sync->sync($user);
+            $ran = $this->sync->sync($user, $request->string('credential_key')->toString() ?: null);
         } catch (VrcxException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
@@ -210,7 +270,7 @@ class VrcxController extends Controller
         $connection = $user->connections()->where('id', $connection)->firstOrFail();
 
         try {
-            $this->sync->refreshConnection($user, $connection);
+            $this->sync->refreshConnection($user, $connection, $request->string('credential_key')->toString() ?: null);
         } catch (VrcxException $e) {
             // The connection's own id only (never a VRChat id): a failure here leaves the owner just the message in their browser otherwise.
             Log::warning("VRCX sync of connection {$connection->id} failed: ".$e->getMessage());

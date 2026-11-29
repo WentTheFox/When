@@ -9,6 +9,7 @@ use App\Models\ConnectionAttributeValue;
 use App\Models\SteamFriend;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
+use App\Services\Crypto\SealedCredential;
 use App\Services\Steam\SteamClient;
 use App\Services\Steam\SteamOpenId;
 use App\Services\Steam\SteamSyncService;
@@ -42,6 +43,9 @@ class SteamIntegrationTest extends TestCase
 
     private const KEY = 'ABCDEF0123456789ABCDEF0123456789';
 
+    /** What the browser would send with a request: the 32-byte key of this credential, base64. */
+    private const CK = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
+
     private const AVATAR = 'https://avatars.steamstatic.com/abc_full.jpg';
 
     protected function setUp(): void
@@ -52,7 +56,14 @@ class SteamIntegrationTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    private function owner(bool $connected = true): User
+    /** @return array{api_key_ciphertext: string, credential_key: string} the key as the browser seals it */
+    private function sealedBody(string $key = self::KEY): array
+    {
+        return ['api_key_ciphertext' => SealedCredential::seal($key, self::CK), 'credential_key' => self::CK];
+    }
+
+    /** @param bool $legacy Connected before sealing existed: the key is still the server-encrypted one. */
+    private function owner(bool $connected = true, bool $legacy = false): User
     {
         $user = User::factory()->create();
         $definition = ConnectionAttributeDefinition::create([
@@ -61,7 +72,8 @@ class SteamIntegrationTest extends TestCase
         $user->forceFill(['steam_user_id_definition_id' => $definition->id])->save();
 
         if ($connected) {
-            $user->forceFill(['steam_api_key' => self::KEY, 'steam_id' => self::ME, 'steam_account_name' => 'Owner'])->save();
+            $key = $legacy ? ['steam_api_key' => self::KEY] : ['steam_api_key_ciphertext' => SealedCredential::seal(self::KEY, self::CK)];
+            $user->forceFill($key + ['steam_id' => self::ME, 'steam_account_name' => 'Owner'])->save();
         }
 
         return $user->refresh();
@@ -120,17 +132,22 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner(connected: false);
         $factory = $this->fakeSteam([self::OLD]);
 
-        $response = $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => strtolower(self::KEY), 'profile' => self::ME])
+        $response = $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(strtolower(self::KEY)) + ['profile' => self::ME])
             ->assertOk()->assertJson(['connected' => true, 'account_name' => 'Persona01', 'steam_id' => self::ME]);
 
         $this->assertStringNotContainsString(self::KEY, $response->getContent());
         $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetFriendList') && $r['key'] === self::KEY);
 
-        $raw = DB::table('users')->where('id', $user->id)->value('steam_api_key');
+        $raw = DB::table('users')->where('id', $user->id)->value('steam_api_key_ciphertext');
         $this->assertNotSame(self::KEY, $raw);
         $this->assertStringNotContainsString(self::KEY, (string) $raw);
-        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
+        $this->assertStringNotContainsString(strtolower(self::KEY), (string) $raw);
+        // Sealed in the browser: APP_KEY does not open it, only the credential key does.
+        $this->assertNull(DB::table('users')->where('id', $user->id)->value('steam_api_key'));
+        // The blob is stored exactly as the browser sealed it (it upper-cases before sealing; this test sent lowercase).
+        $this->assertSame(strtolower(self::KEY), SealedCredential::open($user->refresh()->steam_api_key_ciphertext, self::CK));
         $this->assertArrayNotHasKey('steam_api_key', $user->toArray());
+        $this->assertArrayNotHasKey('steam_api_key_ciphertext', $user->toArray());
     }
 
     public function test_a_vanity_name_is_resolved_before_connecting(): void
@@ -138,7 +155,7 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner(connected: false);
         $factory = $this->fakeSteam([]);
 
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'https://steamcommunity.com/id/wentthefox'])
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(self::KEY) + ['profile' => 'https://steamcommunity.com/id/wentthefox'])
             ->assertOk();
 
         $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'ResolveVanityURL') && $r['vanityurl'] === 'wentthefox');
@@ -150,23 +167,26 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner(connected: false);
 
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response('Forbidden', 403)]);
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => self::ME])
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(self::KEY) + ['profile' => self::ME])
             ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'rejected the API key'));
 
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Unauthorized', 401)]);
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => self::ME])
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(self::KEY) + ['profile' => self::ME])
             ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'private'));
 
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/ResolveVanityURL/*' => Http::response(['response' => ['success' => 42]])]);
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'nobodyhere'])
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(self::KEY) + ['profile' => 'nobodyhere'])
             ->assertStatus(422);
 
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => 'short', 'profile' => self::ME])
-            ->assertStatus(422)->assertJsonValidationErrors('api_key');
-        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'not a profile!'])
+        // A blob that does not open with the key the request carries is refused, never stored.
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key_ciphertext' => SealedCredential::seal(self::KEY, str_repeat('B', 43).'='), 'credential_key' => self::CK, 'profile' => self::ME])
+            ->assertStatus(422);
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key_ciphertext' => 'x', 'profile' => self::ME])
+            ->assertStatus(422)->assertJsonValidationErrors('credential_key');
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), $this->sealedBody(self::KEY) + ['profile' => 'not a profile!'])
             ->assertStatus(422);
 
-        $this->assertNull($user->refresh()->steam_api_key);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
     }
 
     public function test_the_key_never_reaches_an_error_message_or_the_log(): void
@@ -175,7 +195,7 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => fn () => throw new ConnectionException('cURL error: https://api.steampowered.com/?key='.self::KEY)]);
 
-        $response = $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
+        $response = $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422);
 
         $this->assertStringNotContainsString(self::KEY, $response->getContent());
         Log::shouldNotHaveReceived('warning');
@@ -187,7 +207,7 @@ class SteamIntegrationTest extends TestCase
         $this->connectionWith($user, self::LINKED);
         $this->fakeSteam([self::OLD, self::LINKED, self::NEW]);
 
-        $this->assertTrue(app(SteamSyncService::class)->sync($user));
+        $this->assertTrue(app(SteamSyncService::class)->sync($user, credentialKey: self::CK));
 
         $this->assertSame([self::OLD => 'pending', self::LINKED => 'created', self::NEW => 'pending'], $this->statuses($user));
         $row = SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD);
@@ -211,7 +231,7 @@ class SteamIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $row = (array) DB::table('steam_friends')->where('user_id', $user->id)->first();
 
@@ -231,11 +251,11 @@ class SteamIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
         SteamFriend::where('user_id', $user->id)->update(['status' => SteamFriend::DISMISSED]);
 
         $factory = $this->fakeSteam([self::OLD, self::NEW]);
-        app(SteamSyncService::class)->sync($user, onlyNew: true);
+        app(SteamSyncService::class)->sync($user, onlyNew: true, credentialKey: self::CK);
 
         $this->assertSame([self::OLD => 'dismissed', self::NEW => 'pending'], $this->statuses($user));
         $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetPlayerSummaries') && $r['steamids'] === self::NEW);
@@ -245,12 +265,12 @@ class SteamIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD, self::NEW]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
         SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD)->forceFill(['status' => SteamFriend::DISMISSED, 'persona_name' => 'Stale'])->save();
 
         // NEW has unfriended the owner: still remembered.
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::OLD => 'dismissed', self::NEW => 'pending'], $this->statuses($user));
         $this->assertSame('Persona02', SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD)->persona_name);
@@ -261,9 +281,9 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Forbidden', 403)]);
 
-        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422)->assertJson(['reauth' => true]);
+        $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422)->assertJson(['reauth' => true]);
 
-        $this->assertNull($user->refresh()->steam_api_key);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
     }
 
     public function test_a_private_list_after_connecting_keeps_the_key_and_says_so(): void
@@ -271,9 +291,22 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Unauthorized', 401)]);
 
-        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422)->assertJson(['reauth' => false]);
+        $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422)->assertJson(['reauth' => false]);
 
-        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
+        $this->assertSame(self::KEY, SealedCredential::open($user->refresh()->steam_api_key_ciphertext, self::CK));
+    }
+
+    public function test_a_sealed_key_needs_the_credential_key_to_sync(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD]);
+
+        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422)
+            ->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'))->assertJson(['reauth' => false]);
+        $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => str_repeat('B', 43).'='])->assertStatus(422)->assertJson(['reauth' => false]);
+
+        $this->assertSame(0, SteamFriend::where('user_id', $user->id)->count());
+        $this->assertNotNull($user->refresh()->steam_api_key_ciphertext, 'a locked vault must not cost the owner the connection');
     }
 
     public function test_sync_needs_a_connection_and_the_field_chosen(): void
@@ -282,8 +315,8 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner();
         $user->forceFill(['steam_user_id_definition_id' => null])->save();
 
-        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
-        $this->actingAs($this->owner(connected: false))->postJson(route('settings.steam.sync'))->assertStatus(422);
+        $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422);
+        $this->actingAs($this->owner(connected: false))->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422);
     }
 
     public function test_a_stale_list_queues_a_background_sync_once_and_a_fresh_or_unconfigured_one_does_not(): void
@@ -291,16 +324,18 @@ class SteamIntegrationTest extends TestCase
         Queue::fake();
         $service = app(SteamSyncService::class);
 
-        $stale = $this->owner();
+        $stale = $this->owner(legacy: true);
         $service->maybeQueue($stale);
         $service->maybeQueue($stale); // within the cooldown
         Queue::assertPushed(SyncSteamFriends::class, 1);
 
         Queue::fake();
-        $fresh = $this->owner();
+        $fresh = $this->owner(legacy: true);
         $fresh->forceFill(['steam_synced_at' => now()->subMinutes(5)])->save();
         $service->maybeQueue($fresh);
         $service->maybeQueue($this->owner(connected: false));
+        // A sealed key cannot be opened without the owner present: nothing to run in the background.
+        $service->maybeQueue($this->owner());
         Queue::assertNothingPushed();
     }
 
@@ -308,16 +343,20 @@ class SteamIntegrationTest extends TestCase
     {
         Queue::fake();
 
-        $this->actingAs($this->owner())->get(route('dashboard.connections'))->assertOk();
+        $this->actingAs($this->owner(legacy: true))->get(route('dashboard.connections'))->assertOk();
 
         Queue::assertPushed(SyncSteamFriends::class);
+
+        Queue::fake();
+        $this->actingAs($this->owner())->get(route('dashboard.connections'))->assertOk();
+        Queue::assertNothingPushed();
     }
 
     public function test_pending_friends_are_listed_and_completing_links_or_dismisses_them(): void
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD, self::NEW]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $friends = $this->actingAs($user)->getJson(route('dashboard.steam.friends'))->assertOk()->json('friends');
         $this->assertSame([self::OLD, self::NEW], collect($friends)->pluck('steam_user_id')->sort()->values()->all());
@@ -335,7 +374,7 @@ class SteamIntegrationTest extends TestCase
     {
         $owner = $this->owner();
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($owner);
+        app(SteamSyncService::class)->sync($owner, credentialKey: self::CK);
         $id = SteamFriend::where('user_id', $owner->id)->value('id');
 
         $this->actingAs($this->owner())->postJson(route('dashboard.steam.friends.complete'), ['ids' => [$id]])->assertOk()->assertJson(['completed' => 0]);
@@ -367,12 +406,12 @@ class SteamIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->actingAs($user)->delete(route('settings.steam.destroy'))->assertRedirect();
 
         $user->refresh();
-        $this->assertNull($user->steam_api_key);
+        $this->assertNull($user->steam_api_key_ciphertext);
         $this->assertNull($user->steam_id);
         $this->assertSame([self::OLD => 'pending'], $this->statuses($user));
     }
@@ -383,7 +422,7 @@ class SteamIntegrationTest extends TestCase
         $connection = $this->connectionWith($user, self::OLD);
         $this->connectionWith($user, self::NEW);
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $summary = app(SteamSyncService::class)->summary($user->refresh());
 
@@ -396,7 +435,7 @@ class SteamIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSteam([self::OLD]);
-        app(SteamSyncService::class)->sync($user);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
 
         $files = [];
         $zip = \Mockery::mock(ZipStream::class);
@@ -424,7 +463,7 @@ class SteamIntegrationTest extends TestCase
 
         $props = $this->actingAs($user)->get(route('settings.edit'))->assertOk()->viewData('page')['props'];
 
-        $this->assertSame(['connected' => true, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
+        $this->assertSame(['connected' => true, 'sealed' => true, 'legacy' => false, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
         $this->assertStringNotContainsString(self::KEY, json_encode($props));
     }
 
@@ -486,18 +525,18 @@ class SteamIntegrationTest extends TestCase
 
         $user->refresh();
         $this->assertSame(self::ME, $user->steam_id);
-        $this->assertNull($user->steam_api_key);
+        $this->assertNull($user->steam_api_key_ciphertext);
         $factory->assertSent(fn (Request $r) => $r->url() === 'https://steamcommunity.com/openid/login' && $r['openid.mode'] === 'check_authentication' && $r['openid.sig'] === 'c2ln');
 
         $summary = $this->actingAs($user)->getJson(route('dashboard.steam'))->assertOk()->json();
         $this->assertTrue($summary['awaiting_key']);
         $this->assertFalse($summary['connected']);
 
-        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])
+        $this->actingAs($user)->postJson(route('settings.steam.key'), $this->sealedBody())
             ->assertOk()->assertJson(['connected' => true, 'awaiting_key' => false, 'account_name' => 'Persona01']);
 
-        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
-        $this->assertNotSame(self::KEY, DB::table('users')->where('id', $user->id)->value('steam_api_key'));
+        $this->assertSame(self::KEY, SealedCredential::open($user->refresh()->steam_api_key_ciphertext, self::CK));
+        $this->assertStringNotContainsString(self::KEY, (string) DB::table('users')->where('id', $user->id)->value('steam_api_key_ciphertext'));
     }
 
     public function test_the_key_step_needs_a_sign_in_first_and_a_good_key(): void
@@ -505,16 +544,16 @@ class SteamIntegrationTest extends TestCase
         $user = $this->owner(connected: false);
         $this->fakeSteam([self::OLD]);
 
-        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])->assertStatus(422);
-        $this->assertNull($user->refresh()->steam_api_key);
+        $this->actingAs($user)->postJson(route('settings.steam.key'), $this->sealedBody())->assertStatus(422);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
 
         $user->forceFill(['steam_id' => self::ME])->save();
-        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => 'short'])->assertStatus(422)->assertJsonValidationErrors('api_key');
+        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key_ciphertext' => 'junk', 'credential_key' => self::CK])->assertStatus(422);
 
         $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response('Forbidden', 403)]);
-        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])
+        $this->actingAs($user)->postJson(route('settings.steam.key'), $this->sealedBody())
             ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'rejected the API key'));
-        $this->assertNull($user->refresh()->steam_api_key);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
         $this->assertSame(self::ME, $user->steam_id, 'a bad key keeps the sign-in, so the owner can just retry');
     }
 
@@ -597,7 +636,7 @@ class SteamIntegrationTest extends TestCase
         $user->forceFill(['steam_id' => self::ME])->save();
 
         $this->assertFalse(app(SteamSyncService::class)->isConnected($user));
-        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
+        $this->actingAs($user)->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422);
 
         $this->actingAs($user)->delete(route('settings.steam.destroy'))->assertRedirect();
         $this->assertNull($user->refresh()->steam_id);

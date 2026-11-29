@@ -21,7 +21,7 @@
  * mini-form, etc.) is now fully local to whichever single card actually
  * uses it.
  */
-import { Head, useForm, usePage } from '@inertiajs/vue3';
+import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import { BAlert, BBadge, BCard, BTab, BTabs } from 'bootstrap-vue-next';
 import { nextTick, onBeforeUnmount, onMounted, ref, watch, onUnmounted } from 'vue';
 import { buildSettingsSearch, parseSettingsHash, SETTINGS_TABS, type SettingsTabName } from '../../dashboard/settingsTabs';
@@ -40,6 +40,8 @@ import SettingsVrchatCard from '../../dashboard/SettingsVrchatCard.vue';
 import SettingsEventMatchingCard from '../../dashboard/SettingsEventMatchingCard.vue';
 import SettingsAvailabilityCard from '../../dashboard/SettingsAvailabilityCard.vue';
 import SettingsPublicPageCard from '../../dashboard/SettingsPublicPageCard.vue';
+import { sealLegacyCredentials } from '../../dashboard/sealedCredentials';
+import { useVault } from '../../dashboard/useVault';
 import { resolveSwatchHex } from '../../free/color-palette';
 import { getDefaultSwatchKey } from '../../free/color-palette';
 import { getDefaultIconKey } from '../../free/icon-palette';
@@ -64,6 +66,8 @@ const props = defineProps<{
   connectionSources: { id: string; name_ciphertext: string; color_key: string | null }[];
   vrchatIdDefinitions: { id: string; label_ciphertext: string; type: string }[];
   vrcx: {
+    sealed?: boolean;
+    credentials_ciphertext?: string | null;
     base_url: string | null;
     api_key: string | null;
     vrchat_user_id_definition_id: string | null;
@@ -75,6 +79,9 @@ const props = defineProps<{
   discord: {
     available: boolean;
     connected: boolean;
+    sealed: boolean;
+    legacy: boolean;
+    seal_pending: boolean;
     account_name: string | null;
     synced_at: string | null;
     user_id_definition_id: string | null;
@@ -83,13 +90,17 @@ const props = defineProps<{
   telegram: {
     available: boolean;
     connected: boolean;
+    sealed: boolean;
+    legacy: boolean;
     account_name: string | null;
     synced_at: string | null;
     user_id_definition_id: string | null;
   };
-  /** The owner's own Steam Web API key lives on the server and is never sent here. */
+  /** The owner's own Steam Web API key is sealed in the browser and never sent here. */
   steam: {
     connected: boolean;
+    sealed: boolean;
+    legacy: boolean;
     account_name: string | null;
     steam_id: string | null;
     synced_at: string | null;
@@ -265,6 +276,19 @@ onMounted(() => {
   window.addEventListener('hashchange', followHash);
 });
 onBeforeUnmount(() => window.removeEventListener('hashchange', followHash));
+
+// Discord/Telegram/Steam connected before sealing existed are still the server's own encrypted copy: with the vault open,
+// this browser seals them (sealedCredentials.ts) and the server deletes its copy.
+const { vaultUnlocked } = useVault();
+watch(
+  [vaultUnlocked, () => [props.discord.legacy, props.telegram.legacy, props.steam.legacy]],
+  async ([unlocked, legacy]) => {
+    if (!unlocked || !(legacy as boolean[]).some(Boolean)) return;
+
+    if ((await sealLegacyCredentials()).length > 0) router.reload({ only: ['discord', 'telegram', 'steam'] });
+  },
+  { immediate: true },
+);
 
 /** Set by SettingsCalendarCard's own "Preview" button; also read by SettingsPublicPageCard's preview panel (preferred over its own made-up example calendar once available) — see this file's own header comment. */
 const previewAvailability = ref<AvailabilityResponse | null>(null);

@@ -7,6 +7,8 @@ use App\Models\ConnectionAttributeValue;
 use App\Models\TelegramFriend;
 use App\Models\User;
 use App\Services\Calendar\HighlightWordsResolver;
+use App\Services\Crypto\SealedCredential;
+use App\Services\Crypto\SealedCredentialException;
 use App\Support\TelegramUserId;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -52,7 +54,45 @@ class TelegramSyncService
 
     public function isConnected(User $user): bool
     {
-        return $user->telegram_session !== null;
+        return $user->telegram_session_ciphertext !== null || $user->telegram_session !== null;
+    }
+
+    /** The session string is sealed in the browser (§0.1); otherwise it is still the server-encrypted one. */
+    public function isSealed(User $user): bool
+    {
+        return $user->telegram_session_ciphertext !== null;
+    }
+
+    /**
+     * The session for this request: opened with the credential key the browser sent, or the legacy server-encrypted one.
+     *
+     * @throws TelegramException
+     */
+    private function sessionFor(User $user, ?string $credentialKey): string
+    {
+        if ($user->telegram_session_ciphertext === null) {
+            return (string) $user->telegram_session;
+        }
+
+        if ($credentialKey === null || $credentialKey === '') {
+            throw new TelegramException('Unlock your vault to use your Telegram connection.');
+        }
+
+        try {
+            return SealedCredential::open($user->telegram_session_ciphertext, $credentialKey);
+        } catch (SealedCredentialException) {
+            throw new TelegramException('Your vault could not unlock the Telegram connection. Log in to Telegram again in Settings.');
+        }
+    }
+
+    /** @throws TelegramException */
+    private function seal(string $session, ?string $credentialKey): string
+    {
+        try {
+            return SealedCredential::seal($session, (string) $credentialKey);
+        } catch (SealedCredentialException) {
+            throw new TelegramException('Your vault could not seal the Telegram session. Unlock it and try again.');
+        }
     }
 
     public function isConfigured(User $user): bool
@@ -63,7 +103,8 @@ class TelegramSyncService
     /** Queues a background sync (new people only) if this owner's contact list is stale and nobody tried recently. */
     public function maybeQueue(User $user): void
     {
-        if (! $this->isConfigured($user)) {
+        // A sealed session cannot be opened without the owner present: no background sync for it.
+        if (! $this->isConfigured($user) || $this->isSealed($user)) {
             return;
         }
 
@@ -99,7 +140,7 @@ class TelegramSyncService
      *
      * @throws TelegramException
      */
-    public function confirmCode(User $user, string $code): bool
+    public function confirmCode(User $user, string $code, ?string $credentialKey = null): bool
     {
         $pending = $this->pendingLogin($user);
 
@@ -112,7 +153,7 @@ class TelegramSyncService
             return true;
         }
 
-        $this->finishLogin($user, $result['session'], $result['account_name']);
+        $this->finishLogin($user, $result['session'], $result['account_name'], $credentialKey);
 
         return false;
     }
@@ -122,20 +163,25 @@ class TelegramSyncService
      *
      * @throws TelegramException
      */
-    public function confirmPassword(User $user, string $password): void
+    public function confirmPassword(User $user, string $password, ?string $credentialKey = null): void
     {
         $pending = $this->pendingLogin($user);
 
         $result = $this->client->loginPassword($pending['session'], $password);
 
-        $this->finishLogin($user, $result['session'], $result['account_name']);
+        $this->finishLogin($user, $result['session'], $result['account_name'], $credentialKey);
     }
 
     /** Logs the session out at Telegram (best effort) and forgets it. Contacts already seen are kept. */
-    public function disconnect(User $user): void
+    public function disconnect(User $user, ?string $credentialKey = null): void
     {
-        if ($user->telegram_session !== null && TelegramClient::isConfigured()) {
-            $this->client->logout($user->telegram_session);
+        // Logging out at Telegram needs the session itself: with a sealed one that takes the vault unlocked, otherwise the
+        // owner ends the session from Telegram's own device list.
+        if (TelegramClient::isConfigured() && $this->isConnected($user)) {
+            try {
+                $this->client->logout($this->sessionFor($user, $credentialKey));
+            } catch (TelegramException) {
+            }
         }
 
         $this->forgetSession($user);
@@ -148,7 +194,7 @@ class TelegramSyncService
      *
      * @throws TelegramException
      */
-    public function sync(User $user, bool $onlyNew = false): bool
+    public function sync(User $user, bool $onlyNew = false, ?string $credentialKey = null): bool
     {
         if (! $this->isConnected($user)) {
             throw new TelegramException('Log in to Telegram in Settings first.');
@@ -167,7 +213,7 @@ class TelegramSyncService
         }
 
         try {
-            $session = (string) $user->telegram_session;
+            $session = $this->sessionFor($user, $credentialKey);
 
             try {
                 $fetched = $this->client->contacts($session);
@@ -187,10 +233,10 @@ class TelegramSyncService
                 $this->addNameTokens($user);
             }
 
-            $user->forceFill([
-                'telegram_session' => $session,
-                'telegram_synced_at' => now(),
-            ])->save();
+            // Telegram hands back a rotated session: keep it in the same form it was stored in.
+            $user->forceFill($this->isSealed($user)
+                ? ['telegram_session_ciphertext' => $this->seal($session, $credentialKey), 'telegram_synced_at' => now()]
+                : ['telegram_session' => $session, 'telegram_synced_at' => now()])->save();
         } finally {
             $lock->release();
         }
@@ -466,7 +512,7 @@ class TelegramSyncService
     /**
      * What the Connections and Settings pages show.
      *
-     * @return array{available: bool, connected: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, photos_pending: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{telegram_user_id: string, known: bool, username: ?string, name: ?string, picture_url: ?string}>>}
+     * @return array{available: bool, connected: bool, sealed: bool, legacy: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, photos_pending: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{telegram_user_id: string, known: bool, username: ?string, name: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -478,6 +524,10 @@ class TelegramSyncService
             // False when the operator set no sidecar: the Settings card then stays hidden.
             'available' => TelegramClient::isConfigured(),
             'connected' => $this->isConnected($user),
+            // Sealed in the browser: syncing needs the vault unlocked (no automatic background sync).
+            'sealed' => $this->isSealed($user),
+            // Connected before sealing existed: the browser should seal it on next unlock.
+            'legacy' => $user->telegram_session !== null && $user->telegram_session_ciphertext === null,
             'configured' => $this->isConfigured($user),
             'account_name' => $user->telegram_account_name,
             'synced_at' => $user->telegram_synced_at instanceof Carbon ? $user->telegram_synced_at->toIso8601String() : null,
@@ -491,10 +541,15 @@ class TelegramSyncService
         ];
     }
 
-    private function finishLogin(User $user, string $session, ?string $accountName): void
+    /** @throws TelegramException when there is no credential key to seal the new session with */
+    private function finishLogin(User $user, string $session, ?string $accountName, ?string $credentialKey): void
     {
+        $sealed = $this->seal($session, $credentialKey);
+
         $user->forceFill([
-            'telegram_session' => $session,
+            'telegram_session_ciphertext' => $sealed,
+            // Any older server-encrypted session is gone: only the browser can open the new one.
+            'telegram_session' => null,
             'telegram_account_name' => $accountName,
             'telegram_synced_at' => null,
         ])->save();
@@ -506,6 +561,7 @@ class TelegramSyncService
     {
         $user->forceFill([
             'telegram_session' => null,
+            'telegram_session_ciphertext' => null,
             'telegram_account_name' => null,
             'telegram_synced_at' => null,
         ])->save();

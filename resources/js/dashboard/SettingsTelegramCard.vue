@@ -6,8 +6,9 @@
  * id(s): an identifier or identifier list. Only shown when the operator set up the optional Telegram sidecar.
  *
  * Telegram offers no OAuth-style "read my contacts" permission: only a logged-in user account can read them. So
- * this is a real account login, and the card says so plainly. §0.2 tier (server-readable, APP_KEY-encrypted at
- * rest): the server keeps the resulting session and fetches the contact list itself. The phone number, code and
+ * this is a real account login, and the card says so plainly. The resulting session is sealed in this browser (§0.1,
+ * sealedCredentials.ts): the server stores an opaque blob and only gets the key that opens it with each request that
+ * needs it, so syncing takes an unlocked vault and never runs in the background. The phone number, code and
  * password go to the server once, to log in, and are never stored. Field labels are §0.1 E2EE, hence the vault gate.
  */
 import { router, useForm } from '@inertiajs/vue3';
@@ -15,6 +16,8 @@ import axios from 'axios';
 import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
 import { computed, ref, watch } from 'vue';
 import { decryptString } from '../crypto';
+import { credentialKeyFor, ensureVaultUnlocked, withCredentialKey } from './sealedCredentials';
+import { isVaultUnlocked } from './vault';
 import { rawPreview } from './rawCiphertext';
 import { useVault } from './useVault';
 import VaultGate from './VaultGate.vue';
@@ -26,6 +29,7 @@ const props = defineProps<{
   telegram: {
     available: boolean;
     connected: boolean;
+    sealed?: boolean;
     account_name: string | null;
     synced_at: string | null;
     user_id_definition_id: string | null;
@@ -100,7 +104,13 @@ async function submitStep(path: 'code' | 'password', body: Record<string, string
   message.value = null;
 
   try {
-    const { data } = await axios.post(`/settings/telegram/login/${path}`, body);
+    // The new session is sealed with this key, which comes along with the request that creates it.
+    if (!(await ensureVaultUnlocked())) {
+      message.value = { ok: false, text: 'Unlock your vault to log in: the session is sealed with it.' };
+      return;
+    }
+
+    const { data } = await axios.post(`/settings/telegram/login/${path}`, { ...body, credential_key: await credentialKeyFor('telegram') });
 
     if (data.needs_password) {
       step.value = 'password';
@@ -124,8 +134,10 @@ function finished(): void {
   router.reload({ only: ['telegram'] });
 }
 
-function disconnect(): void {
-  router.delete('/settings/telegram', { preserveScroll: true });
+async function disconnect(): Promise<void> {
+  // With the vault open the server can also log the session out at Telegram; locked, it only forgets it.
+  const data = props.telegram.sealed && isVaultUnlocked() ? await withCredentialKey('telegram') : {};
+  router.delete('/settings/telegram', { data, preserveScroll: true });
 }
 
 const syncing = ref(false);
@@ -136,7 +148,12 @@ async function syncNow(): Promise<void> {
   syncResult.value = null;
 
   try {
-    const { data } = await axios.post('/settings/telegram/sync');
+    if (!(await ensureVaultUnlocked())) {
+      syncResult.value = { ok: false, text: 'Unlock your vault to sync: your Telegram session is sealed with it.' };
+      return;
+    }
+
+    const { data } = await axios.post('/settings/telegram/sync', props.telegram.sealed ? await withCredentialKey('telegram') : {});
     syncResult.value = {
       ok: true,
       text: data.ran
@@ -180,10 +197,12 @@ const syncedAt = computed(() => (props.telegram.synced_at ? new Date(props.teleg
     </p>
     <div class="alert alert-warning small" role="note">
       <strong>This is a real login, not a limited permission.</strong> Telegram has no "read my contacts only" access for apps: the only way
-      to read a contact list is to be logged in as the account. So the server keeps a <strong>session for your whole Telegram account</strong>,
-      encrypted at rest with the app key, and uses it to read your contacts (and nothing else). Anyone who could run the server could use it, and it
-      is <strong>not</strong> end-to-end encrypted. Your phone number, the code and the password are sent once to log in and are not stored.
-      You can disconnect at any time: that logs the session out at Telegram, and you can also end it from Telegram's own Devices list.
+      to read a contact list is to be logged in as the account. The login creates a <strong>session for your whole Telegram account</strong>.
+      Your browser seals it with your vault, so the server stores only a blob it cannot open on its own. Each time you sync, your browser sends the key
+      that opens it for that one request; the server uses the session to read your contacts (and nothing else) and forgets the key afterwards.
+      Syncing therefore needs your vault unlocked and never happens in the background, and if you lose your master password you will have to log in again.
+      Your phone number, the code and the password are sent once to log in and are not stored.
+      You can disconnect at any time: with your vault unlocked that also logs the session out at Telegram, and you can always end it from Telegram's own Devices list.
       Your connections' names stay end-to-end encrypted, so your browser does the matching and creating.
     </div>
 
@@ -211,7 +230,7 @@ const syncedAt = computed(() => (props.telegram.synced_at ? new Date(props.teleg
           {{ syncing ? 'Syncing…' : 'Sync now' }}
         </BButton>
         <BButton size="sm" variant="outline-danger" @click="disconnect">Disconnect</BButton>
-        <span v-if="syncedAt" class="small text-muted">Last synced {{ syncedAt }}</span>
+        <span class="small" :class="syncedAt ? 'text-muted' : 'text-warning-emphasis'">{{ syncedAt ? `Last synced ${syncedAt}` : 'Not synced yet' }}</span>
       </div>
 
       <form v-else class="d-flex flex-column gap-2" style="max-width: 24rem;" autocomplete="off" @submit.prevent="step === 'phone' ? startLogin() : step === 'code' ? submitStep('code', { code }) : submitStep('password', { password })">

@@ -119,8 +119,11 @@ const page = usePage();
     the same instances, and keeps the results so totals can build up over
     time. This is not end-to-end encrypted either: it's stored encrypted
     at rest with the same server-held key, and your VRCX Headless address and API
-    key are stored that way too. The key is shown back to you in Settings
-    (masked until you reveal it, like your calendar URL) but is never
+    key are stored that way too, unless you tick "Encrypt with my vault" for them in Settings: then your browser seals the address and key
+    with a key from your vault, the server stores only a blob it cannot open, and each time you press "Sync now" your browser sends the key that opens it
+    for that one request, which the server forgets afterwards (so that connection syncs only with you present and your vault unlocked, never in the background,
+    and losing your master password means entering them again). Otherwise the key is shown back to you in Settings
+    (masked until you reveal it, like your calendar URL). It is never
     included in your data export. The Discord user ID that VRCX reports for a friend (when VRChat has ever shown one) is stored the same way and shown on
     their VRChat card; you can also pick a custom field for Discord user IDs. If your VRCX key can read
     your private VRChat notes, the server holds each note (encrypted at rest with the server's key, not end-to-end) only until you press
@@ -130,11 +133,13 @@ const page = usePage();
     end-to-end encrypted.
   </p>
   <p class="mb-4">
-    If you connect your Discord account in Settings, the server holds the access Discord gives it
-    (permission to read your identity and your friends list, nothing else) and uses it, when you press
-    "Sync now" (and in the background, for new friends only), to fetch your friends (pending friend requests
-    are ignored). That is not end-to-end encrypted either: the access tokens and the friends and blocked users the server has seen
-    (their Discord user IDs, names, your own nicknames for them and avatars) are stored encrypted at rest
+    If you connect your Discord account in Settings, the access Discord gives it (permission to read your identity and your friends list,
+    nothing else) is sealed by your browser with a key from your vault, so the server stores only a blob it cannot open on its own. When you press
+    "Sync now" your browser sends the key that opens it for that one request, the server fetches your friends (pending friend requests
+    are ignored) and forgets the key; there is no background sync, and losing your master password means connecting again. One caveat: Discord's redirect lands
+    on the server, so right after you connect the fresh tokens wait there for a few minutes, encrypted with the server-held key, until your browser seals them.
+    The friends and blocked users the server has seen
+    (their Discord user IDs, names, your own nicknames for them and avatars) are not end-to-end encrypted: they are stored encrypted at rest
     with the same server-held key, and the tokens are never included in your data export. As with VRChat friends, only
     your browser creates a connection or adds a Discord user ID to one, when you choose, so connection names stay
     end-to-end encrypted. Discord does not give that access your block list, so you can import blocked users from a copy of your
@@ -149,9 +154,10 @@ const page = usePage();
     Telegram contacts are an optional feature that exists only on servers whose operator set up a small helper service for it, and it is
     <strong>a bigger step than Discord</strong>. Telegram has no "read my contacts only" permission for apps: the only way to read a contact
     list is to be logged in as the account. So if you log in to Telegram in Settings, the server keeps a <strong>session for your whole
-    Telegram account</strong>, stored encrypted at rest with the same server-held key, and uses it only to read your contact list: when you press
-    "Sync now" and, in the background, for new contacts and missing profile photos only. That is not end-to-end encrypted, and anyone who could run the server could use
-    that session while it exists, to do anything the account can do. Your phone number, the login code and your two-step verification password
+    Telegram account</strong>, sealed by your browser with a key from your vault, so the server stores only a blob it cannot open on its own. It is used only to read
+    your contact list: when you press "Sync now" your browser sends the key that opens it for that one request, and the server forgets it afterwards. There is no background
+    sync, and losing your master password means logging in again. While a sync runs the server can use the session to do anything the account can do, so this is a smaller
+    exposure than before, not none. Your phone number, the login code and your two-step verification password
     are sent once, to log in, and are not stored; the helper service itself keeps nothing (it is handed the session for each request and
     hands it back). The contacts the server has seen (Telegram user IDs, names, usernames, phone numbers, a small profile photo, whether you are
     mutual contacts and whether they have Premium) are stored encrypted at rest too, and the session is never included in your data export. As with
@@ -160,10 +166,10 @@ const page = usePage();
   </p>
   <p class="mb-4">
     Steam friends start with "Sign in through Steam", which only tells us your SteamID (no password is shared), and work with <strong>your own Steam Web API key</strong>, which you create at Steam and paste into Settings. A key cannot log in as you
-    or change anything on your account; it only reads what Steam shows publicly, and only if your friends list is public. The server stores the key
-    encrypted at rest with the same server-held key and uses it only to read your friends list: when you press "Sync now" and, in the background, for
-    new friends only. That is not end-to-end encrypted, and anyone who could run the server could use the key while it exists. It is sent once, to be
-    checked and stored, is never shown again, and is never included in your data export; revoking it at Steam stops it working at once. The friends the
+    or change anything on your account; it only reads what Steam shows publicly, and only if your friends list is public. Your browser seals the key
+    with a key from your vault, so the server stores only a blob it cannot open on its own, and uses it only to read your friends list: when you press "Sync now" your browser
+    sends the key that opens it for that one request, and the server forgets it afterwards. There is no background sync, and losing your master password means
+    entering the key again. The key is never shown again and is never included in your data export; revoking it at Steam stops it working at once. The friends the
     server has seen (SteamIDs, persona names, avatar links and the date you became friends) are stored encrypted at rest too. As with the others, only
     your browser creates a connection or adds a Steam ID to one, when you choose, so connection names stay end-to-end encrypted. Disconnecting forgets the key.
   </p>
