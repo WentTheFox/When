@@ -222,7 +222,7 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
         <template v-else>
           <BFormGroup
             label="Steam user ID field"
-            description="Where a connection's Steam user ID (SteamID64) is kept. It has to be a different field from the VRChat, Discord and Telegram ones."
+            description="Where a connection's Steam user ID (SteamID64) is kept. It has to be a different field from the VRChat, Discord and Telegram ones. You can also type a profile link or custom profile name there: saving the connection looks it up and stores the ID."
             style="max-width: 28rem;"
           >
             <BFormSelect v-model="form.steam_user_id_definition_id" :options="fieldOptions" size="sm" />

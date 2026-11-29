@@ -14,6 +14,7 @@ import {
 } from 'bootstrap-vue-next';
 import { computed, nextTick, ref, watch } from 'vue';
 import { decryptString, encryptString } from '../crypto';
+import { withCredentialKey } from './sealedCredentials';
 import LanguageSelect from '../Components/LanguageSelect.vue';
 import TimezoneSelect from '../Components/TimezoneSelect.vue';
 import CountrySelect from '../Components/CountrySelect.vue';
@@ -503,6 +504,21 @@ function splitLines(value: string | undefined): string[] {
 const saveError = ref('');
 
 /**
+ * A Steam profile link or custom name typed into the Steam ID field is looked up by the server with the owner's own Steam
+ * key, which is sealed with the vault: the key that opens it travels with the save. Only when Steam is connected with an
+ * ID field chosen (otherwise there is nothing to look a name up with, and no vault key to create just for this).
+ */
+async function steamCredential(): Promise<{ credential_key?: string }> {
+  if (!props.steamCanSync) return {};
+
+  try {
+    return await withCredentialKey('steam');
+  } catch {
+    return {};
+  }
+}
+
+/**
  * Relationships are mirrored: whoever this save added to (or removed from) a relationship field gets this
  * connection added to (or removed from) the same field on their side. Their lists are E2EE under their own
  * keys, so the browser rewrites them and the server only checks that nothing changed in between.
@@ -624,6 +640,7 @@ async function save(): Promise<void> {
       name_ciphertext: await encryptString(key, editName.value),
       attribute_values: values,
       ...(mirrors.length ? { mirror_values: mirrors } : {}),
+      ...await steamCredential(),
     });
 
     const renamed = editName.value !== name.value;
@@ -638,6 +655,10 @@ async function save(): Promise<void> {
     console.error(error);
     if (axios.isAxiosError(error) && error.response?.status === 409) {
       saveError.value = 'A related connection was changed somewhere else. Reload the page and try again.';
+    } else if (axios.isAxiosError(error) && error.response?.status === 422) {
+      // The server refused a value (say, a Steam name that does not exist): say which, instead of failing silently.
+      const errors = error.response.data?.errors as Record<string, string[]> | undefined;
+      saveError.value = (errors ? Object.values(errors).flat()[0] : undefined) ?? error.response.data?.message ?? 'The server refused this save.';
     }
   }
 }

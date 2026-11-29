@@ -419,6 +419,29 @@ class SteamSyncService
     }
 
     /**
+     * The SteamID64 behind a custom profile name (the part after steamcommunity.com/id/), asked of Steam with the
+     * owner's own key. A key Steam rejects is forgotten, as in a sync.
+     *
+     * @throws SteamException when the key cannot be used (not connected, vault locked) or no profile has that name
+     */
+    public function resolveVanity(User $user, string $vanity, ?string $credentialKey = null): string
+    {
+        $key = $this->keyFor($user, $credentialKey);
+
+        try {
+            $id = $this->client->resolveVanity($key, $vanity);
+        } catch (SteamException $e) {
+            if ($e->keyRejected) {
+                $this->forgetKey($user);
+            }
+
+            throw $e;
+        }
+
+        return $id ?? throw new SteamException('No Steam profile has that name.');
+    }
+
+    /**
      * Asks Steam about the Steam ids on one connection (the owner's own key: works for anyone with a public profile,
      * friend or not), saves what Steam says so the connection form can show it, and adds the names as highlight tokens.
      * A lookup never makes someone a pending friend, and says nothing about the friends list, so "friends since" is

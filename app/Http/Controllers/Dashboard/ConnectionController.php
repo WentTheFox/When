@@ -10,6 +10,7 @@ use App\Models\ShareLink;
 use App\Services\Calendar\HighlightWordsResolver;
 use App\Services\ConnectionIdentity;
 use App\Services\Discord\DiscordSyncService;
+use App\Services\Steam\SteamException;
 use App\Services\Steam\SteamSyncService;
 use App\Services\Telegram\TelegramSyncService;
 use App\Services\Vrcx\VrcxSyncService;
@@ -17,6 +18,7 @@ use App\Support\FieldFeatures;
 use App\Support\FieldMigrations;
 use App\Support\ListMerge;
 use App\Support\SortOrder;
+use App\Support\SteamUserId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -281,6 +283,7 @@ class ConnectionController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $this->validateConnection($request, requireId: true);
+        $data['attribute_values'] = $this->resolveSteamIds($request, $data['attribute_values'] ?? null, null);
 
         $connection = DB::transaction(function () use ($request, $data) {
             $connection = $request->user()->connections()->create([
@@ -317,6 +320,10 @@ class ConnectionController extends Controller
     {
         $connection = $this->findOwned($request, $connection);
         $data = $this->validateConnection($request, requireId: false);
+
+        if (array_key_exists('attribute_values', $data)) {
+            $data['attribute_values'] = $this->resolveSteamIds($request, $data['attribute_values'], $connection);
+        }
 
         $highlightBefore = $this->highlightSnapshot($request, $connection);
 
@@ -599,6 +606,97 @@ class ConnectionController extends Controller
                 ['value_ciphertext' => $mirror['value_ciphertext'], 'identifier_value' => null, 'identifier_list_value' => null, 'boolean_value' => null],
             );
         }
+    }
+
+    /**
+     * Turns what was typed into the Steam ID field into SteamID64s: a profile link (steamcommunity.com/profiles/...) is
+     * read as it is, and a custom profile name, bare or as a steamcommunity.com/id/... link, is asked of Steam with the
+     * owner's own key (which the browser sends along, as the key is sealed with the vault). Done before the transaction,
+     * so Steam is never waited on while rows are locked.
+     *
+     * Only what is new is touched: an entry already stored on this connection, a SteamID64, and anything that does not
+     * look like a profile or a name (left as typed) never cost a lookup or block a save. A name Steam cannot resolve
+     * refuses the save, on that entry, rather than storing text that would never match a friend.
+     *
+     * @param  array<int, array<string, mixed>>|null  $attributeValues
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function resolveSteamIds(Request $request, ?array $attributeValues, ?Connection $connection): ?array
+    {
+        $user = $request->user();
+        $fieldId = $user->steam_user_id_definition_id;
+
+        if ($attributeValues === null || $fieldId === null) {
+            return $attributeValues;
+        }
+
+        $stored = [];
+
+        if ($connection !== null) {
+            $row = $connection->attributeValues()->where('attribute_definition_id', $fieldId)->first();
+            $stored = array_values(array_filter([...($row->identifier_list_value ?? []), $row->identifier_value ?? null], 'is_string'));
+        }
+
+        $credentialKey = $request->string('credential_key')->toString() ?: null;
+        $resolved = [];
+
+        $resolve = function (string $entry, string $path) use ($user, $credentialKey, $stored, &$resolved): string {
+            $typed = trim($entry);
+
+            if ($typed === '' || SteamUserId::normalize($typed) !== null || in_array($entry, $stored, true)) {
+                return $entry;
+            }
+
+            $parsed = SteamUserId::parseProfile($typed);
+
+            if ($parsed['id'] !== null) {
+                return $parsed['id'];
+            }
+
+            if ($parsed['vanity'] === null) {
+                return $entry;
+            }
+
+            $vanity = $parsed['vanity'];
+
+            if (! isset($resolved[$vanity])) {
+                // A save names a handful at most; the cap keeps one request from becoming a burst of Steam calls.
+                if (count($resolved) >= 10) {
+                    throw ValidationException::withMessages([$path => 'Too many Steam names to look up at once: save fewer of them at a time.']);
+                }
+
+                try {
+                    $resolved[$vanity] = $this->steam->resolveVanity($user, $vanity, $credentialKey);
+                } catch (SteamException $e) {
+                    throw ValidationException::withMessages([$path => "Could not look up the Steam name “{$vanity}”: {$e->getMessage()}"]);
+                }
+            }
+
+            return $resolved[$vanity];
+        };
+
+        foreach ($attributeValues as $i => $value) {
+            if (($value['attribute_definition_id'] ?? null) !== $fieldId) {
+                continue;
+            }
+
+            if (isset($value['identifier_value']) && is_string($value['identifier_value'])) {
+                $attributeValues[$i]['identifier_value'] = $resolve($value['identifier_value'], "attribute_values.$i.identifier_value");
+            }
+
+            if (isset($value['identifier_list_value']) && is_array($value['identifier_list_value'])) {
+                $list = [];
+
+                foreach ($value['identifier_list_value'] as $j => $entry) {
+                    $list[] = is_string($entry) ? $resolve($entry, "attribute_values.$i.identifier_list_value.$j") : $entry;
+                }
+
+                // A name may have resolved to an ID the list already holds.
+                $attributeValues[$i]['identifier_list_value'] = array_values(array_unique($list, SORT_REGULAR));
+            }
+        }
+
+        return $attributeValues;
     }
 
     /** @param  array<int, array<string, mixed>>|null  $attributeValues */

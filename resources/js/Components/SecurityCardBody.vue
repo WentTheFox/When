@@ -170,7 +170,7 @@ const page = usePage();
     sends the key that opens it for that one request, and the server forgets it afterwards. There is no background sync, and losing your master password means
     entering the key again. The key is never shown again and is never included in your data export; revoking it at Steam stops it working at once. The friends the
     server has seen (SteamIDs, persona names, avatar links and the date you became friends) are stored encrypted at rest too. As with the others, only
-    your browser creates a connection or adds a Steam ID to one, when you choose, so connection names stay end-to-end encrypted. Disconnecting forgets the key.
+    your browser creates a connection or adds a Steam ID to one, when you choose, so connection names stay end-to-end encrypted. If you type a Steam profile link or custom name into a connection's Steam ID field, your browser sends the key that opens your sealed API key along with that save, and the server asks Steam for the matching ID. Disconnecting forgets the key.
   </p>
 
   <h2 class="h5">Account security</h2>

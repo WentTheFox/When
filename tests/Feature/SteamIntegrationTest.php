@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use ZipStream\ZipStream;
@@ -717,5 +718,131 @@ class SteamIntegrationTest extends TestCase
         $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $many->id), ['credential_key' => self::CK])->assertOk();
 
         $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetPlayerSummaries') && count(explode(',', $r['steamids'])) === 10);
+    }
+
+    /**
+     * Fakes Steam's name lookup: vanity => SteamID64; anything else is "no match".
+     *
+     * @param  array<string, string>  $names
+     */
+    private function fakeVanities(array $names): Factory
+    {
+        return $this->fakeSteam([], ['api.steampowered.com/ISteamUser/ResolveVanityURL/*' => fn (Request $r) => isset($names[$r['vanityurl']])
+            ? Http::response(['response' => ['success' => 1, 'steamid' => $names[$r['vanityurl']]]])
+            : Http::response(['response' => ['success' => 42]])]);
+    }
+
+    /** @param  list<array<string, mixed>>  $values */
+    private function saveConnection(User $user, Connection $connection, array $values, bool $withKey = true): TestResponse
+    {
+        return $this->actingAs($user)->patchJson(route('dashboard.connections.update', $connection->id), [
+            'attribute_values' => $values,
+        ] + ($withKey ? ['credential_key' => self::CK] : []));
+    }
+
+    /** @return list<string> */
+    private function storedList(User $user, Connection $connection): array
+    {
+        return ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $user->steam_user_id_definition_id)->first()->identifier_list_value;
+    }
+
+    public function test_saving_resolves_profile_links_and_custom_names_into_steam_ids(): void
+    {
+        $user = $this->owner();
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $factory = $this->fakeVanities(['dan543' => self::NEW, 'other_name' => self::OLD]);
+
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $user->steam_user_id_definition_id, 'identifier_list_value' => [
+            'https://steamcommunity.com/id/dan543',
+            'dan543',
+            'other_name',
+            'https://steamcommunity.com/profiles/'.self::LINKED.'/',
+            self::ME,
+            'free text with spaces',
+        ]]])->assertOk();
+
+        // Each name is asked once, however often it was typed, and with the owner's own key.
+        $this->assertSame([self::NEW, self::OLD, self::LINKED, self::ME, 'free text with spaces'], $this->storedList($user, $connection));
+        $factory->assertSentCount(2);
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'ResolveVanityURL') && $r['vanityurl'] === 'dan543' && $r['key'] === self::KEY);
+    }
+
+    public function test_a_single_identifier_field_is_resolved_too(): void
+    {
+        $user = $this->owner();
+        $single = ConnectionAttributeDefinition::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'label_ciphertext' => 'opaque', 'type' => 'identifier']);
+        $user->forceFill(['steam_user_id_definition_id' => $single->id])->save();
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $this->fakeVanities(['dan543' => self::NEW]);
+
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $single->id, 'identifier_value' => 'steamcommunity.com/id/dan543']])->assertOk();
+
+        $this->assertSame(self::NEW, ConnectionAttributeValue::where('connection_id', $connection->id)->first()->identifier_value);
+    }
+
+    public function test_a_name_steam_cannot_resolve_refuses_the_save_and_stores_nothing(): void
+    {
+        $user = $this->owner();
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $this->fakeVanities([]);
+
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $user->steam_user_id_definition_id, 'identifier_list_value' => [self::OLD, 'nobodyhere']]])
+            ->assertStatus(422)->assertJsonValidationErrors('attribute_values.0.identifier_list_value.1')
+            ->assertJsonPath('errors', fn ($errors) => str_contains(json_encode($errors), 'nobodyhere'));
+
+        $this->assertSame(0, ConnectionAttributeValue::where('connection_id', $connection->id)->count());
+    }
+
+    public function test_a_name_needs_the_vault_key_but_ids_and_stored_names_do_not(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, 'dan543');
+        $this->fakeVanities(['fresh' => self::NEW]);
+        $field = $user->steam_user_id_definition_id;
+
+        // What is already stored (even if it was typed as a name before) and plain IDs save without a lookup.
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $field, 'identifier_list_value' => ['dan543', self::OLD]]], withKey: false)->assertOk();
+        $this->assertSame(['dan543', self::OLD], $this->storedList($user, $connection));
+
+        // A new name cannot be resolved without the key the browser holds.
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $field, 'identifier_list_value' => ['dan543', 'fresh']]], withKey: false)
+            ->assertStatus(422)->assertJsonPath('errors', fn ($errors) => str_contains(json_encode($errors), 'Unlock your vault'));
+        $this->assertSame(['dan543', self::OLD], $this->storedList($user, $connection));
+    }
+
+    public function test_a_name_without_a_steam_connection_or_field_is_left_as_typed_or_refused_clearly(): void
+    {
+        // Steam not connected: a new name cannot be resolved, and the owner is told why.
+        $user = $this->owner(connected: false);
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $this->fakeVanities(['dan543' => self::NEW]);
+
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $user->steam_user_id_definition_id, 'identifier_list_value' => ['dan543']]])
+            ->assertStatus(422)->assertJsonPath('errors', fn ($errors) => str_contains(json_encode($errors), 'Connect your Steam account'));
+
+        // No Steam ID field chosen at all: nothing about this field is Steam's, so nothing is touched or asked.
+        $user->forceFill(['steam_user_id_definition_id' => null])->save();
+        $other = ConnectionAttributeDefinition::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'label_ciphertext' => 'opaque', 'type' => 'identifier_list']);
+        $factory = $this->fakeVanities(['dan543' => self::NEW]);
+
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $other->id, 'identifier_list_value' => ['dan543']]])->assertOk();
+
+        $factory->assertNothingSent();
+    }
+
+    public function test_a_rejected_key_while_resolving_a_name_is_forgotten_and_too_many_names_are_refused(): void
+    {
+        $user = $this->owner();
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $field = $user->steam_user_id_definition_id;
+
+        $names = array_map(fn (int $i) => "name_$i", range(1, 11));
+        $this->fakeVanities(array_fill_keys($names, self::NEW));
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $field, 'identifier_list_value' => $names]])
+            ->assertStatus(422)->assertJsonPath('errors', fn ($errors) => str_contains(json_encode($errors), 'Too many Steam names'));
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/ResolveVanityURL/*' => Http::response('Forbidden', 403)]);
+        $this->saveConnection($user, $connection, [['attribute_definition_id' => $field, 'identifier_list_value' => ['dan543']]])->assertStatus(422);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
     }
 }
