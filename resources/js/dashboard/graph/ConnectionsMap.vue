@@ -950,7 +950,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
 </template>
 
 <style scoped>
-.wtf-map { position: relative; height: 85vh; min-height: 480px; overflow: hidden; border-radius: var(--bs-border-radius); outline-offset: 2px; }
+.wtf-map { position: relative; height: 79vh; min-height: 480px; overflow: hidden; border-radius: var(--bs-border-radius); outline-offset: 2px; }
 .wtf-map-canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .wtf-map-canvas.is-pointer { cursor: pointer; }
 .wtf-map-zoom { position: absolute; right: 0.75rem; top: 0.75rem; }
