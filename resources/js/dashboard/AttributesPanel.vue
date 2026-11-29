@@ -315,8 +315,8 @@ function add(): void {
             <div class="d-flex gap-1">
               <BFormInput v-model="newOption" type="text" size="sm" placeholder="New choice" @keyup.enter="addOption" />
               <BButton size="sm" variant="outline-secondary" :disabled="!newOption.trim() || editOptions.includes(newOption.trim())" @click="addOption">Add</BButton>
-              <BButton size="sm" variant="primary" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
             </div>
+            <BButton size="sm" variant="primary" class="mt-2" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
           </BFormGroup>
           <dl class="row small mb-3">
             <dt class="col-sm-3">Type</dt>
