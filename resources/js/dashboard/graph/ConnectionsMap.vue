@@ -342,7 +342,7 @@ function draw(): void {
 
   ctx.lineCap = 'round';
   // A connection that lists a source in an introducer field points at it; that arrow replaces the source's own.
-  const { arrows, lines } = arrowsFor(active.value.edges);
+  const { arrows, lines } = arrowsFor(edgesPending.value ? [] : active.value.edges);
 
   lines.forEach((e) => {
     const a = screen(e.from); const b = screen(e.to);
@@ -748,6 +748,14 @@ let loadedVersion: string | null = null;
 /** How many edge builds are running; the decrypting notice shows while any is. */
 const edgeBuilds = ref(0);
 const decrypting = computed(() => vaultUnlocked.value && (!props.ready || edgeBuilds.value > 0));
+/**
+ * True once the decrypted edges (relationships, introducers, memberships) have been built since the last unlock. Until then
+ * the only links known are the ones the server could draw, so showing them would be a partial picture that changes
+ * under the owner; the map shows just the nodes, then the links and the layout together. A later rebuild (after an edit)
+ * keeps the links it has instead of blinking them away.
+ */
+const edgesReady = ref(false);
+const edgesPending = computed(() => vaultUnlocked.value && loaded.value && !edgesReady.value);
 
 /**
  * Connections whose only link is to one source are folded into that source's bubble when zoomed out (see clusters.ts).
@@ -780,6 +788,7 @@ async function buildEdges(): Promise<void> {
     ];
     if (!vaultUnlocked.value) return;
     relationshipEdges.value = edges;
+    edgesReady.value = true;
   } finally {
     edgeBuilds.value--;
   }
@@ -807,7 +816,7 @@ async function load(): Promise<void> {
 onVaultLockChange({
   unlocked: vaultUnlocked,
   run: () => void buildEdges(),
-  cleanup: () => { search.value = ''; relationshipEdges.value = []; clearFocus(); },
+  cleanup: () => { search.value = ''; relationshipEdges.value = []; edgesReady.value = false; clearFocus(); },
 });
 
 // Back on the tab: its size may have changed while it was hidden, and so may the data behind it.
@@ -821,7 +830,7 @@ watch(() => props.shown, async (shown) => {
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches, clusters], () => scheduleDraw());
+watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches, clusters, edgesPending], () => scheduleDraw());
 // A different map shape stretches the layout differently: refit, unless the owner has already moved the view.
 watch(aspect, () => { if (!userMoved && loaded.value) fitView(false); });
 
