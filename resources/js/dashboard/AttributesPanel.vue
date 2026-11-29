@@ -293,7 +293,6 @@ function add(): void {
           <BFormGroup
             v-if="selected.type === 'radio' || selected.type === 'multi_choice'"
             label="Choices"
-            description="You can add choices and reorder them. Saved choices can't be renamed or removed, since connections may already use them."
             class="mb-3"
           >
             <ul class="list-unstyled mb-2">
@@ -316,7 +315,8 @@ function add(): void {
               <BFormInput v-model="newOption" type="text" size="sm" placeholder="New choice" @keyup.enter="addOption" />
               <BButton size="sm" variant="outline-secondary" :disabled="!newOption.trim() || editOptions.includes(newOption.trim())" @click="addOption">Add</BButton>
             </div>
-            <BButton size="sm" variant="primary" class="mt-2" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
+            <div class="form-text mt-2">You can add choices and reorder them. Saved choices can't be renamed or removed, since connections may already use them.</div>
+            <BButton size="sm" variant="primary" class="mt-3" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
           </BFormGroup>
           <dl class="row small mb-3">
             <dt class="col-sm-3">Type</dt>

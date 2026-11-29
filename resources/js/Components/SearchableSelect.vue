@@ -177,7 +177,7 @@ function pick(option: SelectOption | undefined): void {
       <template v-else>{{ placeholder }}</template>
     </button>
     <Teleport to="body">
-    <div v-if="open" ref="panel" class="searchable-select-panel card shadow-sm" :style="panelStyle" @keydown.esc="open = false">
+    <div v-if="open" ref="panel" class="searchable-select-panel card" :style="panelStyle" @keydown.esc="open = false">
       <input
         ref="search"
         v-model="query"
