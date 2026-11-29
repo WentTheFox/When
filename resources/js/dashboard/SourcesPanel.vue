@@ -139,8 +139,23 @@ function namesOf(text: string): string[] {
   return [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
 }
 
+const sameList = (a: string[], b: string[]) => a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
+
+/** True when the form differs from the stored source, so Save only lights up while there is something to save. */
+const isDirty = computed(() => {
+  const current = selected.value;
+  if (!current || pending.value) return false;
+
+  return editName.value !== (current.label ?? '')
+    || editCategoryId.value !== (current.category_id ?? null)
+    || editIcon.value !== (current.icon ?? null)
+    || editColorKey.value !== (current.color_key ?? null)
+    || !sameList(namesOf(editPreviousNames.value), current.previous_names ?? [])
+    || (props.introducersEnabled && !sameList(editIntroducers.value, props.introducers[current.id] ?? []));
+});
+
 function save(): void {
-  if (!selectedId.value || !editName.value || pending.value) return;
+  if (!selectedId.value || !editName.value || pending.value || !isDirty.value) return;
   emit('update', selectedId.value, editName.value, editCategoryId.value, editIcon.value, editColorKey.value, props.introducersEnabled ? editIntroducers.value : null, namesOf(editPreviousNames.value));
 }
 
@@ -266,7 +281,7 @@ async function remove(): Promise<void> {
               </li>
             </ul>
           </BFormGroup>
-          <BButton size="sm" variant="primary" :disabled="pending" @click="save">Save</BButton>
+          <BButton size="sm" variant="primary" :disabled="pending || !isDirty || !editName" @click="save">Save</BButton>
           <BButton size="sm" variant="outline-danger" class="ms-2" :disabled="pending" @click="remove">Delete</BButton>
         </LockedOverlay>
         <p v-else class="text-muted">Select a source on the left to rename or delete it.</p>

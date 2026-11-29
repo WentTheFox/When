@@ -27,7 +27,7 @@ import { buildIntroducerEdges, buildMembershipEdges, buildRelationshipEdges } fr
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
 import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewport';
 
-interface MapConnection { id: string; preferred_identity?: string | null }
+interface MapConnection { id: string; preferred_identity?: string | null; archived?: boolean }
 /** `icon`: the source's own decrypted icon key (palette icon, `flag:xx` or `brand:xx`), null to use its category's. */
 interface MapSource { id: string; category_id: string | null; icon?: string | null }
 interface MapCategory { id: string; icon?: string | null }
@@ -125,6 +125,9 @@ const matches = computed<Set<string>>(() => {
   });
   return found;
 });
+/** Archived connections stay on the map, faded, so they don't compete with the live ones. */
+const ARCHIVED_ALPHA = 0.4;
+const isArchived = (node: { id: string; type: string }) => node.type === 'connection' && !!connectionById.value.get(node.id)?.archived;
 const dimmed = (id: string) => !!query.value && !matches.value.has(id);
 function clearSearch(): void { search.value = ''; }
 
@@ -307,7 +310,7 @@ function draw(): void {
     const r = radiusOf(node);
     if (!inView(p, r + 40)) return;
 
-    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * alphaOf(node.id);
+    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * (isArchived(node) ? ARCHIVED_ALPHA : 1) * alphaOf(node.id);
     const picture = showPictures && node.type === 'connection' ? pictureOf(node.id) : null;
     const img = picture ? imageFor(picture) : null;
 
