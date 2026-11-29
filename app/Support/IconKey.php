@@ -150,6 +150,21 @@ enum IconKey: string
     case Cat = 'cat';
     case Dog = 'dog';
     case Fish = 'fish';
+    case Fox = 'fox';
+    case Wolf = 'wolf';
+    case Bear = 'bear';
+    case Raccoon = 'raccoon';
+    case Deer = 'deer';
+    case Tiger = 'tiger';
+    case Lion = 'lion';
+    case Rabbit = 'rabbit';
+    case Bird = 'bird';
+    case Squirrel = 'squirrel';
+    case Rat = 'rat';
+    case Turtle = 'turtle';
+    case Panda = 'panda';
+    case Snail = 'snail';
+    case Bug = 'bug';
 
     // Food & drink.
     case PizzaSlice = 'pizza-slice';
@@ -410,7 +425,7 @@ enum IconKey: string
             self::Users, self::Handshake, self::PeopleGroup, self::Baby, self::Child, self::Crown, self::Ring, self::Signature, self::IdCard, self::VenetianMask => 'People & social',
             self::Tree, self::Sun, self::Mountain, self::Leaf, self::Seedling, self::Compass, self::UmbrellaBeach, self::PersonHiking, self::Fire => 'Nature & outdoors',
             self::Cloud, self::CloudRain, self::Snowflake, self::Bolt, self::Umbrella, self::Droplet => 'Weather',
-            self::Paw, self::Cat, self::Dog, self::Fish => 'Animals',
+            self::Paw, self::Cat, self::Dog, self::Fish, self::Fox, self::Wolf, self::Bear, self::Raccoon, self::Deer, self::Tiger, self::Lion, self::Rabbit, self::Bird, self::Squirrel, self::Rat, self::Turtle, self::Panda, self::Snail, self::Bug => 'Animals',
             self::Coffee, self::Utensils, self::PizzaSlice, self::MugSaucer, self::IceCream, self::CakeCandles, self::CakeSlice, self::Candy, self::Wine => 'Food & drink',
             self::Dumbbell, self::Futbol, self::Basketball, self::Bicycle, self::PersonRunning, self::PersonSwimming, self::Volleyball => 'Sports & fitness',
             self::Plane, self::Car, self::Train, self::Ship, self::Rocket, self::PaperPlane, self::Map, self::Globe, self::Anchor,
@@ -477,6 +492,22 @@ enum IconKey: string
             self::Palette, self::Paintbrush => ['art', 'painting', 'drawing'],
             self::Book, self::Books => ['reading', 'study'],
             self::Paw, self::Cat, self::Dog => ['pet', 'animal'],
+            self::Fox => ['canine', 'kitsune', 'fursona', 'furry', 'vulpine'],
+            self::Wolf => ['canine', 'lupine', 'fursona', 'furry'],
+            self::Bear => ['ursine', 'fursona', 'furry'],
+            self::Raccoon => ['trash panda', 'procyon', 'fursona', 'furry'],
+            self::Deer => ['stag', 'antlers', 'cervine', 'fursona', 'furry'],
+            self::Tiger => ['feline', 'big cat', 'stripes', 'fursona', 'furry'],
+            self::Lion => ['feline', 'big cat', 'mane', 'fursona', 'furry'],
+            self::Rabbit => ['bunny', 'hare', 'lagomorph', 'fursona', 'furry'],
+            self::Bird => ['avian', 'fursona', 'furry'],
+            self::Squirrel => ['rodent', 'fursona', 'furry'],
+            self::Rat => ['rodent', 'mouse', 'fursona', 'furry'],
+            self::Turtle => ['tortoise', 'reptile', 'fursona', 'furry'],
+            self::Panda => ['bear', 'ursine', 'fursona', 'furry'],
+            self::Snail => ['slug', 'mollusc'],
+            self::Bug => ['insect', 'beetle'],
+
             self::CakeCandles => ['birthday', 'party', 'celebration'],
             self::CakeSlice => ['birthday', 'dessert', 'celebration', 'anniversary'],
             self::Candy => ['sweet', 'sweets', 'treat', 'birthday'],

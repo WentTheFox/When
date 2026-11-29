@@ -40,6 +40,14 @@ import {
   Bike,
   Book,
   Brain,
+  Bug,
+  Snail,
+  Panda,
+  Turtle,
+  Rat,
+  Squirrel,
+  Bird,
+  Rabbit,
   Disc3,
   Briefcase,
   BriefcaseBusiness,
@@ -248,6 +256,72 @@ const discoBall = createLucideIcon('disco-ball', [
   ['path', { d: 'M12 6c3.5 4.5 3.5 11.5 0 16' }],
 ]);
 
+/** Lucide has no fox: a head with tall pointed ears, cheeks narrowing to a pointed muzzle. */
+const fox = createLucideIcon('fox', [
+  ['path', { d: 'M4 3l5 4.5h6L20 3v8c0 5-5 9-8 10-3-1-8-5-8-10z' }],
+  ['path', { d: 'M9 12h.01' }],
+  ['path', { d: 'M15 12h.01' }],
+  ['path', { d: 'M11 19h2' }],
+]);
+
+/** A longer, narrower head than the fox, with a straight muzzle. */
+const wolf = createLucideIcon('wolf', [
+  ['path', { d: 'M5 2l4 5h6l4-5v8c0 4-3 7-4 11H9c-1-4-4-7-4-11z' }],
+  ['path', { d: 'M9 11h.01' }],
+  ['path', { d: 'M15 11h.01' }],
+  ['path', { d: 'M11 18h2' }],
+]);
+
+/** A round face with round ears and a small muzzle. */
+const bear = createLucideIcon('bear', [
+  ['circle', { cx: '6.5', cy: '6', r: '2.5' }],
+  ['circle', { cx: '17.5', cy: '6', r: '2.5' }],
+  ['circle', { cx: '12', cy: '13', r: '8' }],
+  ['ellipse', { cx: '12', cy: '16.5', rx: '3', ry: '2' }],
+  ['path', { d: 'M9 11h.01' }],
+  ['path', { d: 'M15 11h.01' }],
+  ['path', { d: 'M12 15.5h.01' }],
+]);
+
+/** A rounded head with pointed ears and the eye mask. */
+const raccoon = createLucideIcon('raccoon', [
+  ['path', { d: 'M4 4l4.5 3.5h7L20 4v8c0 5-4 8-8 8s-8-3-8-8z' }],
+  ['path', { d: 'M6 11.5c2-1.5 4.5-1 5 .5-1 1.5-4 1.5-5-.5z' }],
+  ['path', { d: 'M18 11.5c-2-1.5-4.5-1-5 .5 1 1.5 4 1.5 5-.5z' }],
+  ['path', { d: 'M11.2 16h1.6' }],
+]);
+
+/** A narrow head with antlers. */
+const deer = createLucideIcon('deer', [
+  ['path', { d: 'M9 8l-3-5M6 3L3.5 4M6 3V1' }],
+  ['path', { d: 'M15 8l3-5M18 3l2.5 1M18 3V1' }],
+  ['path', { d: 'M9 8h6l-1 10c-.5 2-3.5 2-4 0z' }],
+  ['path', { d: 'M9 8.5L5.5 10M15 8.5L18.5 10' }],
+  ['path', { d: 'M10.5 12h.01' }],
+  ['path', { d: 'M13.5 12h.01' }],
+  ['path', { d: 'M12 18h.01' }],
+]);
+
+/** A round face with ears, cheek and forehead stripes. */
+const tiger = createLucideIcon('tiger', [
+  ['path', { d: 'M4.5 8.5C4 5 5 3.5 7 3.5c1.5 0 3 1 3.5 1.5h3c.5-.5 2-1.5 3.5-1.5 2 0 3 1.5 2.5 5' }],
+  ['circle', { cx: '12', cy: '13.5', r: '8' }],
+  ['path', { d: 'M12 6v3M10 6.5v1.5M14 6.5v1.5' }],
+  ['path', { d: 'M4.5 12.5H7M5 15.5h2.5M19.5 12.5H17M19 15.5h-2.5' }],
+  ['path', { d: 'M9.5 12h.01' }],
+  ['path', { d: 'M14.5 12h.01' }],
+  ['path', { d: 'M11 16.5h2' }],
+]);
+
+/** A face inside a scalloped mane. */
+const lion = createLucideIcon('lion', [
+  ['path', { d: 'M12.00 3.40A2.7 2.7 0 0 1 17.05 5.04A2.7 2.7 0 0 1 20.18 9.34A2.7 2.7 0 0 1 20.18 14.66A2.7 2.7 0 0 1 17.05 18.96A2.7 2.7 0 0 1 12.00 20.60A2.7 2.7 0 0 1 6.95 18.96A2.7 2.7 0 0 1 3.82 14.66A2.7 2.7 0 0 1 3.82 9.34A2.7 2.7 0 0 1 6.95 5.04A2.7 2.7 0 0 1 12.00 3.40z' }],
+  ['circle', { cx: '12', cy: '12.5', r: '4.6' }],
+  ['path', { d: 'M10.3 11.5h.01' }],
+  ['path', { d: 'M13.7 11.5h.01' }],
+  ['path', { d: 'M11 14.2h2' }],
+]);
+
 /** Lucide has no checkered flag: a pole, a four-by-two board and its filled squares. */
 const flagCheckered = createLucideIcon('flag-checkered', [
   ['path', { d: 'M4 22V2' }],
@@ -351,6 +425,21 @@ const ICON_KEY_TO_LUCIDE: Record<string, PaletteIcon> = {
   cat: Cat,
   dog: Dog,
   fish: Fish,
+  fox,
+  wolf,
+  bear,
+  raccoon,
+  deer,
+  tiger,
+  lion,
+  rabbit: Rabbit,
+  bird: Bird,
+  squirrel: Squirrel,
+  rat: Rat,
+  turtle: Turtle,
+  panda: Panda,
+  snail: Snail,
+  bug: Bug,
   'pizza-slice': Pizza,
   'mug-saucer': CupSoda,
   'ice-cream': IceCream,
