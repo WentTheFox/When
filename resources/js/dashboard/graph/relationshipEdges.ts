@@ -54,3 +54,28 @@ export async function buildIntroducerEdges(
 
   return [...edges.values()];
 }
+
+/**
+ * Plain edges from the 'source' fields: each connection is linked to the sources it is part of but was not met through
+ * (that link is the connection's own sources list). No direction. Undecryptable values are skipped.
+ */
+export async function buildMembershipEdges(
+  fieldValues: FieldValue[],
+  getRecordKey: (connectionId: string) => Promise<CryptoKey>,
+): Promise<GraphEdge[]> {
+  const edges = new Map<string, GraphEdge>();
+  for (const value of fieldValues) {
+    if (value.type !== 'source') continue;
+
+    try {
+      const plain = await decryptString(await getRecordKey(value.connection_id), value.value_ciphertext);
+      for (const source of listEntries(plain)) {
+        if (source) edges.set(`${value.connection_id}>${source}`, { from: value.connection_id, to: source, kind: 'member' });
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  return [...edges.values()];
+}

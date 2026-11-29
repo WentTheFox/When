@@ -32,6 +32,7 @@ const TYPE_LABELS: Record<string, string> = {
   connection: 'Connection',
   relationship: 'Relationship',
   introducer: 'Introducer',
+  source: 'Connection source',
   identifier: 'Identifier (not E2EE)',
   identifier_list: 'Identifier list (not E2EE)',
   boolean: 'Yes/No (not E2EE)',

@@ -99,3 +99,24 @@ describe('arrowsFor', () => {
     expect(lines.map((e) => `${e.from}>${e.to}:${e.kind}`)).toEqual(['a>s:introducer', 'b>s:introduced']);
   });
 });
+
+describe('arrowsFor: member links', () => {
+  it('draws a plain line, no arrow, for a source a connection is only part of', () => {
+    const { arrows, lines } = arrowsFor([{ from: 'a', to: 's', kind: 'member' }]);
+
+    expect(arrows).toEqual([]);
+    expect(lines).toHaveLength(1);
+  });
+
+  it('drops the plain line where the pair is already linked by a stronger link', () => {
+    const { lines } = arrowsFor([
+      { from: 'a', to: 's', kind: 'member' },
+      { from: 'a', to: 's', kind: 'introduced' },
+      { from: 'b', to: 't', kind: 'member' },
+      { from: 'b', to: 't', kind: 'introducer' },
+      { from: 'c', to: 'u', kind: 'member' },
+    ]);
+
+    expect(lines.map((e) => `${e.from}>${e.to}:${e.kind}`)).toEqual(['a>s:introduced', 'b>t:introducer', 'c>u:member']);
+  });
+});

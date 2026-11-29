@@ -167,6 +167,10 @@ const introducerTargets = computed(() => [
   ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, keywords: [] as string[], sourceIcon: s.icon ?? null, swatch: s.color_key })),
 ]);
 
+function sourceById(id: string) {
+  return props.sources.find((s) => s.id === id) ?? null;
+}
+
 /** Whether an introducer entry is a source (opened on the Sources tab) rather than a connection. */
 function isSourceTarget(id: string): boolean {
   return props.sources.some((s) => s.id === id);
@@ -288,7 +292,7 @@ async function decryptAll(): Promise<void> {
     name.value = await decryptString(key, props.connection.name_ciphertext);
 
     const values: Record<string, string> = {};
-    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'relationship' || d.type === 'introducer').map((d) => d.id));
+    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'relationship' || d.type === 'introducer' || d.type === 'source').map((d) => d.id));
     for (const attributeValue of props.connection.attribute_values) {
       // Lists are edited as one entry per line, so they ride in the same string map as every other value.
       // Booleans ride in the same string map as 'true'/'false' ('' = unset).
@@ -351,6 +355,9 @@ function populateEditForm(): void {
     }
     if (definition.type === 'relationship' && value) {
       editAttributeValues.value[definition.id] = splitLines(value).filter((id) => connectionRefLabel(id) !== null).join('\n');
+    }
+    if (definition.type === 'source' && value) {
+      editAttributeValues.value[definition.id] = splitLines(value).filter((id) => sourceById(id) !== null).join('\n');
     }
     if (definition.type === 'introducer' && value) {
       editAttributeValues.value[definition.id] = splitLines(value).filter((id) => introducerTarget(id) !== null).join('\n');
@@ -523,7 +530,7 @@ async function save(): Promise<void> {
         values.push({ attribute_definition_id: definition.id, boolean_value: value === 'true' });
         continue;
       }
-      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'relationship' || definition.type === 'introducer') {
+      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'relationship' || definition.type === 'introducer' || definition.type === 'source') {
         // One ciphertext for the whole list, padded: the server learns neither the entries nor how many.
         const padded = paddedListText(value);
         if (padded !== '') values.push({ attribute_definition_id: definition.id, value_ciphertext: await encryptString(key, padded) });
@@ -756,6 +763,33 @@ async function remove(): Promise<void> {
           </li>
         </ul>
         <div class="form-text">End-to-end encrypted. Related connections list each other; changes save with Save.</div>
+      </div>
+      <div v-else-if="definition.type === 'source'">
+        <SearchableSelect
+          v-bind="relationshipBinding(definition.id)"
+          multiple
+          placeholder="Add a source…"
+          :aria-label="`Sources for ${definition.label}`"
+          :options="sortedSources.map((s) => ({ value: s.id, text: s.label, swatch: s.color_key, sourceIcon: s.icon }))"
+          :disabled="!decrypted"
+        />
+        <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">
+          <li v-for="id in splitLines(editAttributeValues[definition.id])" :key="id" class="d-flex align-items-center gap-2 mb-1">
+            <SourceBadge v-if="sourceById(id)?.icon" :icon-key="sourceById(id)?.icon ?? ''" :color-key="sourceById(id)?.color_key ?? null" size="1.5rem" />
+            <span>{{ sourceById(id)?.label ?? '?' }}</span>
+            <BButton
+              v-if="sourceById(id)"
+              size="sm"
+              variant="outline-secondary"
+              :aria-label="`Open ${sourceById(id)?.label}`"
+              :title="`Open ${sourceById(id)?.label}`"
+              @click="openRelationship({ otherId: id, otherName: sourceById(id)?.label ?? '', source: true })"
+            >
+              <AppIcon :icon="ArrowRightIcon" /> Open
+            </BButton>
+          </li>
+        </ul>
+        <div class="form-text">End-to-end encrypted. Sources this connection is part of, besides the ones it was met through (the Sources list above). Shown as plain lines on the map.</div>
       </div>
       <div v-else-if="definition.type === 'introducer'">
         <SearchableSelect

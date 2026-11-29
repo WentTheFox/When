@@ -22,7 +22,7 @@ import { useVault } from '../useVault';
 import { layoutGraph, radialLayout } from './layout';
 import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
-import { buildIntroducerEdges, buildRelationshipEdges } from './relationshipEdges';
+import { buildIntroducerEdges, buildMembershipEdges, buildRelationshipEdges } from './relationshipEdges';
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
 import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewport';
 
@@ -191,6 +191,7 @@ const tooltip = computed(() => {
     kind: node.type === 'source' ? 'Source' : 'Connection',
     via: node.type === 'connection' ? sourcesOf(node.id) : [],
     led: allEdges.value.filter((e) => e.kind === 'introducer' && e.from === node.id).map((e) => nameOf(e.to)).filter(Boolean),
+    alsoIn: node.type === 'connection' ? allEdges.value.filter((e) => e.kind === 'member' && e.from === node.id).map((e) => nameOf(e.to)).filter(Boolean) : [],
     links,
     picture: node.type === 'connection' ? pictureOf(node.id) : null,
     sourceIcon: node.type === 'source' ? iconOf(node.id) : null,
@@ -265,16 +266,17 @@ function draw(): void {
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' ? INTRODUCER_COLOR[dark ? 'dark' : 'light'] : 'rgba(137,135,129,0.45)';
+    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' || e.kind === 'introduced' ? INTRODUCER_COLOR[dark ? 'dark' : 'light'] : 'rgba(137,135,129,0.45)';
     ctx.lineWidth = highlighted ? 2 : Math.max(0.75, Math.min(2, view.scale * 0.6));
     ctx.stroke();
   });
 
-  // Arrowheads, one per link that has a direction, just short of the node they point at:
+  // Arrowheads, one per link that has a direction, just short of the node they point at, all in the one introducer
+  // strength (a connection's sources list counts as much as an introducer field):
   //  - introducer fields: from the connection that led to meeting or discovering, to the connection or source;
   //  - a source always introduces: from it to each connection met through it (unless that connection introduced the source).
+  // Links to sources a connection is merely part of ('member') stay plain lines.
   const introducerColor = INTRODUCER_COLOR[dark ? 'dark' : 'light'];
-  const sourceArrowColor = dark ? 'rgba(180,179,174,0.95)' : 'rgba(100,98,93,0.9)';
   const targetOf = new Map(active.value.nodes.map((n) => [n.id, n]));
   arrows.forEach((arrow) => {
     const a = screen(arrow.from); const b = screen(arrow.to); const target = targetOf.get(arrow.to);
@@ -288,7 +290,7 @@ function draw(): void {
     ctx.lineTo(tipX - len * Math.cos(angle - Math.PI / 7), tipY - len * Math.sin(angle - Math.PI / 7));
     ctx.lineTo(tipX - len * Math.cos(angle + Math.PI / 7), tipY - len * Math.sin(angle + Math.PI / 7));
     ctx.closePath();
-    ctx.fillStyle = arrow.kind === 'introducer' ? introducerColor : sourceArrowColor;
+    ctx.fillStyle = introducerColor;
     ctx.fill();
   });
 
@@ -531,6 +533,7 @@ async function buildEdges(): Promise<void> {
   const edges = [
     ...(await buildRelationshipEdges(data.value.field_values, getRecordKey)),
     ...(await buildIntroducerEdges(data.value.field_values, getRecordKey)),
+    ...(await buildMembershipEdges(data.value.field_values, getRecordKey)),
   ];
   if (!vaultUnlocked.value) return;
   relationshipEdges.value = edges;
@@ -673,6 +676,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
           <div class="small text-muted">{{ tooltip.kind }} · {{ tooltip.links }} {{ tooltip.links === 1 ? 'link' : 'links' }}</div>
           <div v-if="tooltip.via.length" class="small">Met via {{ tooltip.via.join(', ') }}</div>
           <div v-if="tooltip.led.length" class="small">Led to {{ tooltip.led.join(', ') }}</div>
+          <div v-if="tooltip.alsoIn.length" class="small">Also part of {{ tooltip.alsoIn.join(', ') }}</div>
           <div class="small text-muted">Click to focus</div>
         </div>
       </div>

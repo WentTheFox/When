@@ -54,7 +54,7 @@ watch(vaultUnlocked, async (unlocked) => {
 const graphOptions = computed(() =>
   props.graphDefinitions.map((d) => ({
     value: d.id,
-    text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type === 'relationship' ? 'relationship' : 'connection'})`,
+    text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type === 'relationship' ? 'relationship' : d.type === 'source' ? 'connection source' : 'connection'})`,
   })),
 );
 
@@ -117,11 +117,11 @@ function save(): void {
           <h3 class="h6">Network graph</h3>
           <p class="small text-muted">
             Choose which fields the dashboard's network graph draws its lines from. Two connections are linked when
-            either one lists the other in a chosen field. The graph is drawn in your browser, so it appears once the
+            either one lists the other in a chosen field, and a connection is linked to the sources a “Connection source” field lists. The graph is drawn in your browser, so it appears once the
             vault is unlocked.
           </p>
           <p v-if="!graphDefinitions.length" class="small mb-0">
-            No suitable fields yet — add one under Connections → Custom attributes, of type “Relationship” or “Connection”.
+            No suitable fields yet — add one under Connections → Custom attributes, of type “Relationship”, “Connection” or “Connection source”.
           </p>
           <template v-else>
             <div style="max-width: 28rem;">

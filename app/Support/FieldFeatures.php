@@ -91,7 +91,7 @@ final class FieldFeatures
         'network_graph' => [
             'table' => 'connection_graph_fields',
             'column' => 'definition_id',
-            'types' => ['relationship', 'connection'],
+            'types' => ['relationship', 'connection', 'source'],
             'user_column' => 'user_id',
             'label' => 'Network graph',
             'pivot' => true,

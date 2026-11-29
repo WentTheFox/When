@@ -16,7 +16,7 @@ import SourceBadge from '../Components/SourceBadge.vue';
 import { decryptString } from '../crypto';
 import { useResolvedTheme } from '../composables/useTheme';
 import { layoutGraph } from './graph/layout';
-import { buildRelationshipEdges } from './graph/relationshipEdges';
+import { buildMembershipEdges, buildRelationshipEdges } from './graph/relationshipEdges';
 import type { GraphEdge, GraphNode, GraphResponse } from './graph/types';
 import { onVaultLockChange } from './onVaultLockChange';
 import { useVault } from './useVault';
@@ -45,7 +45,7 @@ async function addRelationshipEdges(): Promise<void> {
   const data = lastData;
   if (!data || !vaultUnlocked.value) return;
 
-  data.edges = [...serverEdges, ...(await buildRelationshipEdges(data.field_values, getRecordKey))];
+  data.edges = [...serverEdges, ...(await buildRelationshipEdges(data.field_values, getRecordKey)), ...(await buildMembershipEdges(data.field_values, getRecordKey))];
   await decryptIcons();
   render();
 }

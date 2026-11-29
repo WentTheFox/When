@@ -115,6 +115,7 @@ class ConnectionsDemoSeeder extends Seeder
             VisitorFieldsBackfill::forUser($user);
             $this->bindFeatures($user, $definitions, $sources);
             $this->seedDiscord($user, $definitions, $connections);
+            $this->createMemberships($connections, $sources, $definitions);
             $this->createIntroductions($connections, $sources, $definitions);
             $this->storeKeyRing($user);
         });
@@ -251,6 +252,8 @@ class ConnectionsDemoSeeder extends Seeder
             'friends' => ['Friends', 'relationship', null],
             'family' => ['Family', 'relationship', null],
             'taken_by' => ['Taken by', 'relationship', null],
+            // The sources a connection is part of but was not met through; feeds the network graph as plain lines.
+            'also_part_of' => ['Also part of', 'source', null],
             // One-way: the connections and sources this connection led to (see createIntroductions).
             'introduced' => ['Introduced', 'introducer', null],
             'handle' => ['Handle', 'identifier', null],
@@ -570,6 +573,33 @@ class ConnectionsDemoSeeder extends Seeder
     }
 
     /**
+     * "Also part of" values: a few connections that belong to one or two sources they were not met through. Placed
+     * after the steps that draw the random numbers the older seeds rely on.
+     *
+     * @param  list<Connection>  $connections
+     * @param  list<ConnectionSource>  $sources
+     * @param  array<string, ConnectionAttributeDefinition>  $d
+     */
+    private function createMemberships(array $connections, array $sources, array $d): void
+    {
+        if ($sources === []) {
+            return;
+        }
+
+        $faker = fake();
+
+        foreach ($faker->randomElements(array_keys($connections), min(8, count($connections))) as $index) {
+            $ids = array_values(array_map(fn ($source) => (string) $source->id, $faker->randomElements($sources, min(2, count($sources)))));
+
+            ConnectionAttributeValue::create([
+                'connection_id' => $connections[$index]->id,
+                'attribute_definition_id' => $d['also_part_of']->id,
+                'value_ciphertext' => $this->encryptFor($connections[$index]->id, $this->paddedList($ids)),
+            ]);
+        }
+    }
+
+    /**
      * One-way "introducer" values: a few connections that led to meeting other connections and to discovering sources.
      * Last in the run so it does not shift the random draws of the steps before it.
      *
@@ -668,7 +698,7 @@ class ConnectionsDemoSeeder extends Seeder
         ])->save();
 
         // The dashboard's network graph draws its lines from the relationship fields.
-        $user->graphFields()->attach([$d['friends']->id, $d['family']->id, $d['taken_by']->id]);
+        $user->graphFields()->attach([$d['friends']->id, $d['family']->id, $d['taken_by']->id, $d['also_part_of']->id]);
     }
 
     /**
