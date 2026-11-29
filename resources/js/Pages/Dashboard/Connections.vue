@@ -423,8 +423,8 @@ const selectedMapId = ref<string | null>(null);
 // ---- the Map tab ----
 
 /** What the map needs of this page's own decrypted state, so it decrypts nothing itself. */
-const mapSources = computed(() => sourceItems.value.map((s) => ({ id: s.id, category_id: s.category_id, icon: s.icon ?? null })));
-const mapCategories = computed(() => categoryItems.value.map((c) => ({ id: c.id, icon: c.icon ?? null })));
+const mapSources = computed(() => sourceItems.value.map((s) => ({ id: s.id, category_id: s.category_id, icon: s.icon ?? null, color_key: s.color_key ?? null })));
+const mapCategories = computed(() => categoryItems.value.map((c) => ({ id: c.id, icon: c.icon ?? null, color_key: c.color_key ?? null })));
 const mapNames = computed<Record<string, string>>(() => {
   const names: Record<string, string> = { ...decryptedNames.value };
   for (const source of sourceItems.value) if (source.label !== undefined) names[source.id] = source.label;

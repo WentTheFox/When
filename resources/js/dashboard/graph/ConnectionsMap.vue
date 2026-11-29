@@ -31,8 +31,8 @@ import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewpo
 
 interface MapConnection { id: string; preferred_identity?: string | null; archived?: boolean }
 /** `icon`: the source's own decrypted icon key (palette icon, `flag:xx` or `brand:xx`), null to use its category's. */
-interface MapSource { id: string; category_id: string | null; icon?: string | null }
-interface MapCategory { id: string; icon?: string | null }
+interface MapSource { id: string; category_id: string | null; icon?: string | null; color_key?: string | null }
+interface MapCategory { id: string; icon?: string | null; color_key?: string | null }
 
 const props = withDefaults(defineProps<{
   connections: MapConnection[];
@@ -162,6 +162,21 @@ function iconOf(id: string): string | null {
 }
 
 /**
+ * A node's colour key. A source's own colour, else its category's, read from what the page holds now (the graph the
+ * server sent is only as new as the last fetch, so a colour changed since would show the old one); the node's own key
+ * is the fallback for a source the page does not know.
+ */
+function colorKeyOf(node: GraphNode): string | null {
+  if (node.type !== 'source') return node.color_key;
+
+  const source = props.sources.find((s) => s.id === node.id);
+  if (!source) return node.color_key;
+  const category = source.category_id ? props.categories.find((c) => c.id === source.category_id) : undefined;
+
+  return source.color_key ?? category?.color_key ?? null;
+}
+
+/**
  * Sources with an icon get their round badge (the same one the Sources list uses, so flags, brands and every
  * palette icon draw identically) laid over the canvas circle. Pointer events pass through to the canvas.
  */
@@ -178,7 +193,7 @@ const badges = computed(() => {
     const r = radiusOf(node);
     if (s.x < -r || s.y < -r || s.x > size.width + r || s.y > size.height + r) return [];
 
-    return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id), alpha: alphaOf(node.id) }];
+    return [{ id: node.id, icon, color_key: colorKeyOf(node), x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id), alpha: alphaOf(node.id) }];
   });
 });
 
@@ -229,11 +244,11 @@ const ruleBadges = computed(() => {
 function introducerLinkColor(originId: string, dark: boolean): string {
   const origin = nodeById.value.get(originId);
 
-  return origin?.type === 'source' && origin.color_key ? colorOf(origin) : INTRODUCER_COLOR[dark ? 'dark' : 'light'];
+  return origin?.type === 'source' && colorKeyOf(origin) ? colorOf(origin) : INTRODUCER_COLOR[dark ? 'dark' : 'light'];
 }
 
 function colorOf(node: GraphNode): string {
-  const swatch = swatchByKey(node.color_key ?? undefined) ?? swatchByKey('blue');
+  const swatch = swatchByKey(colorKeyOf(node) ?? undefined) ?? swatchByKey('blue');
   return swatch ? (resolvedTheme.value === 'dark' ? swatch.dark : swatch.light) : '#6181b6';
 }
 
@@ -264,7 +279,7 @@ const tooltip = computed(() => {
     links,
     picture: node.type === 'connection' ? pictureOf(node.id) : null,
     sourceIcon: node.type === 'source' ? iconOf(node.id) : null,
-    colorKey: node.color_key,
+    colorKey: colorKeyOf(node),
   };
 });
 
@@ -737,7 +752,7 @@ watch(() => props.shown, async (shown) => {
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([() => props.names, resolvedTheme, hover, matches], () => scheduleDraw());
+watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches], () => scheduleDraw());
 // A different map shape stretches the layout differently: refit, unless the owner has already moved the view.
 watch(aspect, () => { if (!userMoved && loaded.value) fitView(false); });
 
