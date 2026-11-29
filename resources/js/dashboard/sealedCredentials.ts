@@ -48,21 +48,6 @@ export async function withCredentialKey<T extends Record<string, unknown>>(
   return { ...(payload ?? ({} as T)), credential_key: await credentialKeyFor(id) };
 }
 
-/**
- * The credential key when the vault is open and this integration has one, otherwise nothing. For calls made from places
- * that do not know whether the owner sealed the credential: an unsealed one simply ignores the key, a sealed one answers
- * with "Unlock your vault" when it is missing.
- */
-export async function optionalCredentialKey(id: CredentialId): Promise<{ credential_key?: string }> {
-  if (!isVaultUnlocked()) return {};
-
-  try {
-    return { credential_key: bytesToBase64(await exportAesKey(await getRecordKey(recordId(id)))) };
-  } catch {
-    return {};
-  }
-}
-
 export async function openCredential(id: CredentialId, ciphertext: string): Promise<string> {
   return decryptString(await getRecordKey(recordId(id)), ciphertext);
 }

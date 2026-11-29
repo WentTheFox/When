@@ -7,6 +7,7 @@
 import axios from 'axios';
 import { BButton } from 'bootstrap-vue-next';
 import { ref } from 'vue';
+import { ensureVaultUnlocked, withCredentialKey } from './sealedCredentials';
 import { type TelegramProfile, type TelegramSummary } from './telegram';
 
 defineProps<{
@@ -26,7 +27,13 @@ async function syncNow(): Promise<void> {
   syncError.value = '';
 
   try {
-    const { data } = await axios.post<TelegramSummary>('/settings/telegram/sync');
+    // The session is sealed in this browser (§0.1): the server can only use it with the key this request carries.
+    if (!(await ensureVaultUnlocked())) {
+      syncError.value = 'Unlock your vault to sync: your Telegram session is sealed with it.';
+      return;
+    }
+
+    const { data } = await axios.post<TelegramSummary>('/settings/telegram/sync', await withCredentialKey('telegram'));
     emit('synced', data);
   } catch (error) {
     syncError.value = axios.isAxiosError(error) ? (error.response?.data?.message ?? 'Sync failed.') : 'Sync failed.';

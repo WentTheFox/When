@@ -8,7 +8,7 @@
 import axios from 'axios';
 import { BButton } from 'bootstrap-vue-next';
 import { computed, ref } from 'vue';
-import { optionalCredentialKey } from './sealedCredentials';
+import { ensureVaultUnlocked, withCredentialKey } from './sealedCredentials';
 import { formatDuration, type VrchatProfile, type VrchatStay, type VrchatSummary } from './vrchat';
 
 const props = defineProps<{
@@ -37,7 +37,13 @@ async function syncNow(): Promise<void> {
   syncError.value = '';
 
   try {
-    const { data } = await axios.post<VrchatSummary & { ran: boolean; warnings?: string[] }>(`/dashboard/connections/${props.connectionId}/vrchat/sync`, await optionalCredentialKey('vrcx'));
+    // The VRCX address and key are sealed in this browser (§0.1): the server can only use them with the key this request carries.
+    if (!(await ensureVaultUnlocked())) {
+      syncError.value = 'Unlock your vault to sync: your VRCX server and key are sealed with it.';
+      return;
+    }
+
+    const { data } = await axios.post<VrchatSummary & { ran: boolean; warnings?: string[] }>(`/dashboard/connections/${props.connectionId}/vrchat/sync`, await withCredentialKey('vrcx'));
     syncWarnings.value = data.warnings ?? [];
     emit('synced', data);
     if (staysOpen.value) await loadStays();

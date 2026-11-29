@@ -22,7 +22,7 @@ vi.mock('../vault', () => ({
 const requestUnlock = vi.fn(async () => false);
 vi.mock('../vaultModal', () => ({ requestUnlock: () => requestUnlock() }));
 
-import { credentialKeyFor, ensureVaultUnlocked, openCredential, optionalCredentialKey, sealCredential, sealCredentialJson, withCredentialKey } from '../sealedCredentials';
+import { credentialKeyFor, ensureVaultUnlocked, openCredential, sealCredential, sealCredentialJson, withCredentialKey } from '../sealedCredentials';
 
 beforeEach(() => {
   ring.clear();
@@ -53,17 +53,6 @@ describe('sealedCredentials', () => {
     const { ciphertext, credential_key } = await sealCredentialJson('vrcx', { base_url: 'https://x.test', api_key: 'k' });
 
     expect(JSON.parse(await decryptString(await importAesKey(base64ToBytes(credential_key)), ciphertext))).toEqual({ base_url: 'https://x.test', api_key: 'k' });
-  });
-
-  it('never invents a key just to attach it to an unrelated request', async () => {
-    expect(await optionalCredentialKey('vrcx')).toEqual({});
-    expect(ring.size).toBe(0);
-
-    await credentialKeyFor('vrcx');
-    expect((await optionalCredentialKey('vrcx')).credential_key).toBeTruthy();
-
-    unlocked = false;
-    expect(await optionalCredentialKey('vrcx')).toEqual({});
   });
 
   it('asks to unlock only when the vault is locked', async () => {
