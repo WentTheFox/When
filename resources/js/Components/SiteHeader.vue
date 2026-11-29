@@ -36,6 +36,9 @@ const props = defineProps<{
   localeOverride?: string;
 }>();
 
+/** The avatar failed to load (a stale provider URL). */
+const emit = defineEmits<{ avatarError: [] }>();
+
 const page = usePage<SharedPageProps>();
 const user = computed(() => (props.asVisitor ? null : page.props.auth?.user));
 
@@ -148,6 +151,7 @@ const currentLocaleCode = computed(() => props.localeOverride ?? window.location
           width="28"
           height="28"
           referrerpolicy="no-referrer"
+          @error="emit('avatarError')"
         >
         <span :title="identity.username ? `@${identity.username}` : undefined">{{ identity.name }}</span>
       </div>

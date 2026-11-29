@@ -67,3 +67,8 @@ export function resolveIdentity(preferred: string | null | undefined, profiles: 
 export function identityPicture(preferred: string | null | undefined, profiles: LinkedProfiles): string | null {
   return resolveIdentity(preferred, profiles)?.picture_url ?? null;
 }
+
+/** The provider of the account shown for the connection (what a broken picture should refresh), or null. */
+export function identityProvider(preferred: string | null | undefined, profiles: LinkedProfiles): IdentityOption['provider'] | null {
+  return resolveIdentity(preferred, profiles)?.provider ?? null;
+}

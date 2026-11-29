@@ -4,6 +4,8 @@
  * in lists. Draws nothing without a picture, so callers can put it in front of every name without checking.
  */
 defineProps<{ src?: string | null; size?: string }>();
+/** The picture failed to load (a stale provider URL): callers can use it to refresh the profile. */
+const emit = defineEmits<{ error: [] }>();
 </script>
 
 <template>
@@ -16,6 +18,7 @@ defineProps<{ src?: string | null; size?: string }>();
     loading="lazy"
     referrerpolicy="no-referrer"
     aria-hidden="true"
+    @error="emit('error')"
   >
 </template>
 

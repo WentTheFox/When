@@ -23,7 +23,8 @@ import PageHeader from '../../Components/PageHeader.vue';
 import AppIcon from '../../Components/AppIcon.vue';
 import SearchableSelect from '../../Components/SearchableSelect.vue';
 import ConnectionAvatar from '../../Components/ConnectionAvatar.vue';
-import { identityPicture } from '../../dashboard/connectionIdentity';
+import { identityPicture, identityProvider } from '../../dashboard/connectionIdentity';
+import { syncOnBrokenAvatar } from '../../dashboard/useAvatarAutoSync';
 import AttributesPanel from '../../dashboard/AttributesPanel.vue';
 import CategoriesPanel from '../../dashboard/CategoriesPanel.vue';
 import EncryptedText from '../../Components/EncryptedText.vue';
@@ -351,14 +352,28 @@ watch(
   { immediate: true },
 );
 
-/** The picture of the linked account that stands for the connection (its preferred identity), or null. */
-function avatarOf(connection: ConnectionRow): string | null {
-  return identityPicture(connection.preferred_identity, {
+function linkedProfilesOf(connection: ConnectionRow): LinkedProfiles {
+  return {
     discord: discord.value.profiles[connection.id],
     vrchat: vrchat.value.profiles[connection.id],
     telegram: telegram.value.profiles[connection.id],
     steam: steam.value.profiles[connection.id],
-  });
+  };
+}
+
+/** The picture of the linked account that stands for the connection (its preferred identity), or null. */
+function avatarOf(connection: ConnectionRow): string | null {
+  return identityPicture(connection.preferred_identity, linkedProfilesOf(connection));
+}
+
+/** A row's picture no longer loads: refresh that person (once per page load, silently, only when it can run unprompted). */
+async function refreshBrokenAvatar(connection: ConnectionRow): Promise<void> {
+  const result = await syncOnBrokenAvatar(connection.id, identityProvider(connection.preferred_identity, linkedProfilesOf(connection)));
+  if (!result) return;
+
+  if (result.provider === 'discord') onDiscordSynced(connection.id, result.profiles as DiscordProfile[]);
+  else if (result.provider === 'steam') onSteamProfiles(connection.id, result.profiles as SteamProfile[]);
+  else vrchat.value = result.summary as VrchatSummary;
 }
 
 /**
@@ -2433,7 +2448,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                   :class="{ active: selectedConnectionId === connection.id }"
                   @click="selectedConnectionId = connection.id"
                 >
-                  <ConnectionAvatar :src="avatarOf(connection)" class="me-2" />
+                  <ConnectionAvatar :src="avatarOf(connection)" class="me-2" @error="refreshBrokenAvatar(connection)" />
                   <EncryptedText :value="decryptedNames[connection.id]" :ciphertext="connection.name_ciphertext" />
                   <!-- The search found this connection by another of its names. -->
                   <small v-if="matchedAlternativeName(connection)" class="ms-1 opacity-75">(also “{{ matchedAlternativeName(connection) }}”)</small>

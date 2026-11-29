@@ -67,6 +67,8 @@ class ShareLinkVisitController extends Controller
                 ->values();
 
             return response()->json([
+                // Owner only: lets the page refresh a stale profile picture through the dashboard's own sync routes.
+                'connection_id' => $shareLink->connection_id,
                 'note' => 'Page views for your own share links are not tracked to let you view your share links without inflating view counts. If you want to test the functionality, log out before opening the share link.',
                 'visitor_timezones' => $tally('timezone'),
                 // A visit with no recorded locale (older rows, or a browser

@@ -16,7 +16,7 @@ import AppIcon from '../../Components/AppIcon.vue';
  * showing the same week regardless, since a month's worth of agenda rows
  * isn't a useful mobile view.
  */
-import { Head, usePage } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import OwnerOnlyAlert from '../../Components/OwnerOnlyAlert.vue';
 import { clearOwnerMarkers, getOwnerMarkers } from '../../ownerMarker';
 import axios from 'axios';
@@ -351,6 +351,16 @@ const ownerTimezoneInfo = ref<{ timezone: string; timezoneConfigured: boolean } 
  * timezone against itself.
  */
 const isOwnerPreview = ref(false);
+/** Only ever sent to the owner (the visit endpoint's 202): which connection this link is for. */
+const ownerConnectionId = ref<string | null>(null);
+
+/** The header picture no longer loads: the owner's own sync refreshes it (viewers never get here with an id). */
+async function onAvatarError(): Promise<void> {
+  if (!ownerConnectionId.value || !props.identity) return;
+
+  const { syncOnBrokenAvatar } = await import('../../dashboard/useAvatarAutoSync');
+  if (await syncOnBrokenAvatar(ownerConnectionId.value, props.identity.provider)) router.reload({ only: ['identity'] });
+}
 
 /**
  * Only ever populated when isOwnerPreview is true — every distinct real
@@ -643,6 +653,7 @@ async function recordVisit(): Promise<void> {
 
     if (response.status === 202) {
       isOwnerPreview.value = true;
+      ownerConnectionId.value = response.data.connection_id ?? null;
       const options: VisitorTimezoneOption[] = response.data.visitor_timezones ?? [];
       visitorTimezoneOptions.value = options;
       selectedVisitorTimezone.value = options[0]?.timezone ?? null;
@@ -757,7 +768,7 @@ onMounted(() => {
   <Head :title="pageTitle ?? $t('free.linkExpiredTitle')" />
 
   <div class="wtf-backdrop" :style="rootStyle" :dir="effectiveTextDirection">
-    <SiteHeader :identity="identity" :as-visitor="previewingAsVisitor" :locale-override="previewingAsVisitor ? effectiveLocale : undefined" />
+    <SiteHeader :identity="identity" @avatar-error="onAvatarError" :as-visitor="previewingAsVisitor" :locale-override="previewingAsVisitor ? effectiveLocale : undefined" />
 
     <div class="wtf-page-content container py-4">
       <div class="card mx-auto" style="max-width: 60rem;">
