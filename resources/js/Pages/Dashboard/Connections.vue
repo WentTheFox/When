@@ -2591,6 +2591,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           :names="mapNames"
           :alternatives="mapAlternatives"
           :shown="pageTab === PAGE_TABS.map"
+          :ready="dataReady"
           :version="mapVersion"
           @open="openFromMap"
         />

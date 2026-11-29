@@ -45,7 +45,9 @@ const props = withDefaults(defineProps<{
   shown?: boolean;
   /** Changes whenever the page's connections, sources or their links do; the graph is fetched again when it differs from the loaded one. */
   version?: string;
-}>(), { shown: true, version: '' });
+  /** The page has finished decrypting the names, other names and introducers it hands over; until then the map says it is still decrypting. */
+  ready?: boolean;
+}>(), { shown: true, version: '', ready: true });
 
 const emit = defineEmits<{ open: [id: string, isSource: boolean] }>();
 
@@ -616,16 +618,25 @@ function onKey(e: KeyboardEvent): void {
 /** The loaded graph's `version` (see the prop); a different one means the page's data changed and it is fetched again. */
 let loadedVersion: string | null = null;
 
+/** How many edge builds are running; the decrypting notice shows while any is. */
+const edgeBuilds = ref(0);
+const decrypting = computed(() => vaultUnlocked.value && (!props.ready || edgeBuilds.value > 0));
+
 async function buildEdges(): Promise<void> {
   // Also called once the graph has loaded, which can be before the vault is unlocked: nothing can be decrypted then.
   if (!data.value || !vaultUnlocked.value) return;
-  const edges = [
-    ...(await buildRelationshipEdges(data.value.field_values, getRecordKey)),
-    ...(await buildIntroducerEdges(data.value.field_values, getRecordKey)),
-    ...(await buildMembershipEdges(data.value.field_values, getRecordKey)),
-  ];
-  if (!vaultUnlocked.value) return;
-  relationshipEdges.value = edges;
+  edgeBuilds.value++;
+  try {
+    const edges = [
+      ...(await buildRelationshipEdges(data.value.field_values, getRecordKey)),
+      ...(await buildIntroducerEdges(data.value.field_values, getRecordKey)),
+      ...(await buildMembershipEdges(data.value.field_values, getRecordKey)),
+    ];
+    if (!vaultUnlocked.value) return;
+    relationshipEdges.value = edges;
+  } finally {
+    edgeBuilds.value--;
+  }
 }
 
 async function load(): Promise<void> {
@@ -772,6 +783,10 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
       </div>
     </div>
 
+    <div v-if="decrypting" class="wtf-map-busy badge text-bg-secondary shadow-sm d-flex align-items-center gap-2" role="status">
+      <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>Decrypting your connections…
+    </div>
+
     <p v-if="loaded && !vaultUnlocked" class="wtf-map-hint small text-muted mb-0">
       Vault locked: names and relationship links appear after you unlock it.
     </p>
@@ -791,6 +806,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
 .wtf-map-badge.is-focus, .wtf-map-badge.is-hover { box-shadow: 0 0 0 3px var(--bs-emphasis-color); }
 .wtf-map-tooltip { position: absolute; pointer-events: none; max-width: 18rem; z-index: 2; }
 .wtf-map-tooltip-avatar { width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+.wtf-map-busy { position: absolute; left: 50%; bottom: 0.75rem; transform: translateX(-50%); z-index: 3; pointer-events: none; font-size: 0.875rem; font-weight: normal; padding: 0.5rem 0.9rem; }
 .wtf-map-hint { position: absolute; left: 0.75rem; bottom: 0.5rem; }
 .min-w-0 { min-width: 0; }
 </style>
