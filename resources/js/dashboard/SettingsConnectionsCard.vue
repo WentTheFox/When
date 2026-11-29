@@ -26,9 +26,6 @@ const props = defineProps<{
   /** Relationship and connection fields the graph could use, and the ones it uses now. */
   graphDefinitions: Definition[];
   selectedGraphIds: string[];
-  /** Relationship fields an introducer can be listed in, and the one in use now. */
-  introducedByDefinitions: Definition[];
-  selectedIntroducedById: string | null;
   /** Introducer fields, and the primary one (where a source's introducers are kept). */
   primaryIntroducerDefinitions: Definition[];
   selectedPrimaryIntroducerId: string | null;
@@ -40,7 +37,7 @@ const labels = ref<Record<string, string>>({});
 watch(vaultUnlocked, async (unlocked) => {
   if (!unlocked) return;
   // Both lists carry encrypted labels; a field may be in only one of them.
-  for (const definition of [...props.definitions, ...props.graphDefinitions, ...props.introducedByDefinitions, ...props.primaryIntroducerDefinitions]) {
+  for (const definition of [...props.definitions, ...props.graphDefinitions, ...props.primaryIntroducerDefinitions]) {
     if (labels.value[definition.id] !== undefined) continue;
     try {
       labels.value[definition.id] = await decryptString(await getRecordKey(definition.id), definition.label_ciphertext);
@@ -66,11 +63,6 @@ const options = computed(() => [
   })),
 ]);
 
-const introducedByOptions = computed(() => [
-  { value: '', text: '(none — do not list introducers)' },
-  ...props.introducedByDefinitions.map((d) => ({ value: d.id, text: labels.value[d.id] ?? rawPreview(d.label_ciphertext) })),
-]);
-
 const primaryIntroducerOptions = computed(() => [
   { value: '', text: '(none — sources have no introducers)' },
   ...props.primaryIntroducerDefinitions.map((d) => ({ value: d.id, text: labels.value[d.id] ?? rawPreview(d.label_ciphertext) })),
@@ -78,7 +70,6 @@ const primaryIntroducerOptions = computed(() => [
 
 const form = useForm({
   alternative_names_definition_id: props.selectedId ?? '',
-  introduced_by_definition_id: props.selectedIntroducedById ?? '',
   primary_introducer_definition_id: props.selectedPrimaryIntroducerId ?? '',
   graph_field_ids: [...props.selectedGraphIds],
 });
@@ -86,7 +77,6 @@ const form = useForm({
 function save(): void {
   form.transform((data) => ({
     alternative_names_definition_id: data.alternative_names_definition_id || null,
-    introduced_by_definition_id: data.introduced_by_definition_id || null,
     primary_introducer_definition_id: data.primary_introducer_definition_id || null,
     graph_field_ids: data.graph_field_ids,
   })).patch('/settings', { preserveScroll: true, onSuccess: () => form.defaults() });
@@ -133,19 +123,9 @@ function save(): void {
         <div id="introduced-by" class="mb-3">
           <h3 class="h6">Introducers</h3>
           <p class="small text-muted">
-            When a connection lists others in an introducer field, each of them lists that connection in the field you pick
-            here, marked as automatic and locked. It goes one way: the introducer's own relationships are not touched.
-          </p>
-          <p v-if="!introducedByDefinitions.length" class="small mb-0">
-            No suitable fields yet — add one under Connections → Custom attributes, of type “Relationship”.
-          </p>
-          <BFormGroup v-else label="Introduced-by field" style="max-width: 28rem;">
-            <BFormSelect v-model="form.introduced_by_definition_id" :options="introducedByOptions" size="sm" />
-          </BFormGroup>
-
-          <p class="small text-muted mt-3">
-            A source can list the connections that introduced you to it. Those are kept in one introducer field, since you
-            can have several: pick it here. A source's introducers and the connections' own introducer field are then the same list.
+            A connection's Sources list can include the connections that introduced it, and a source can list the connections that
+            introduced you to it. Those are kept in one introducer field, since you can have several: pick it here. They are the
+            same list as that connection's own introducer field.
           </p>
           <p v-if="!primaryIntroducerDefinitions.length" class="small mb-0">
             No introducer fields yet — add one under Connections → Custom attributes, of type “Introducer”.
@@ -155,7 +135,7 @@ function save(): void {
           </BFormGroup>
         </div>
 
-        <BButton v-if="definitions.length || graphDefinitions.length || introducedByDefinitions.length || primaryIntroducerDefinitions.length" type="submit" size="sm" variant="primary" :disabled="form.processing || !form.isDirty">
+        <BButton v-if="definitions.length || graphDefinitions.length || primaryIntroducerDefinitions.length" type="submit" size="sm" variant="primary" :disabled="form.processing || !form.isDirty">
           Save
         </BButton>
       </form>

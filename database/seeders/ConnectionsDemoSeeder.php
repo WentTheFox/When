@@ -685,7 +685,6 @@ class ConnectionsDemoSeeder extends Seeder
             'notes_field_definition_id' => $d['notes']->id,
             'highlight_identifier_definition_id' => $d['highlight']->id,
             'alternative_names_definition_id' => $d['alt_names']->id,
-            'introduced_by_definition_id' => $d['friends']->id,
             'primary_introducer_definition_id' => $d['introduced']->id,
             'bypass_dnd_definition_id' => $d['bypass_dnd']->id,
             'vrchat_user_id_definition_id' => $d['vrchat_id']->id,

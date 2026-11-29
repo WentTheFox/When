@@ -258,7 +258,6 @@ class User extends Authenticatable
         'bypass_dnd_definition_id',
         'notes_field_definition_id',
         'alternative_names_definition_id',
-        'introduced_by_definition_id',
         'primary_introducer_definition_id',
         'vrchat_user_id_definition_id',
         'discord_user_id_definition_id',

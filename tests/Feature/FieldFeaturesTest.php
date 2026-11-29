@@ -26,6 +26,8 @@ class FieldFeaturesTest extends TestCase
     private const NOT_FEATURES = [
         // Per-connection values simply go with their field.
         'connection_attribute_values.attribute_definition_id',
+        // Retired: the Sources list replaced the Introduced-by setting. Nothing reads or writes it; the column is dropped in a later release (expand-only deploys).
+        'users.introduced_by_definition_id',
     ];
 
     private function definition(User $user): ConnectionAttributeDefinition

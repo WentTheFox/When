@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArchiveIcon, ArrowRightIcon, ArchiveRestoreIcon, ExternalLinkIcon, Trash2Icon, UserPlusIcon } from '@lucide/vue';
+import { ArchiveIcon, ArrowRightIcon, ArchiveRestoreIcon, ExternalLinkIcon, Trash2Icon } from '@lucide/vue';
 import AppIcon from '../Components/AppIcon.vue';
 import axios from 'axios';
 import {
@@ -92,11 +92,7 @@ const props = defineProps<{
   connectionOptions: { id: string; label: string; avatar?: string | null; keywords?: string[] }[];
   /** Another connection's stored ciphertext for a relationship field (null = none), so a save can rewrite its side too. */
   peerCiphertext?: (connectionId: string, definitionId: string) => string | null;
-  /** Connections whose introducer fields list this one: shown, locked, in the introduced-field below. */
-  introducedBy?: string[];
-  /** The relationship field the introducers are listed in automatically. */
-  introducedFieldId?: string | null;
-  /** Of those introducers, the ones listing this connection in the primary introducer field: the Sources list can add and remove them. */
+  /** The connections whose introducer fields list this one, split by where: the ones listing this connection in the primary introducer field, which the Sources list can add and remove. */
   introducedByPrimary?: string[];
   /** The ones listing it in any other introducer field: shown in the Sources list, but only changeable from their own card. */
   introducedByOther?: string[];
@@ -199,13 +195,6 @@ const sourceListOptions = computed(() => [
 function otherConnectionName(id: string): string {
   return props.connectionOptions.find((c) => c.id === id)?.label ?? '?';
 }
-
-/** The entries a relationship field shows. (The introduced-by field is migrated into the Sources list, so it is a plain relationship field now.) */
-function shownRelationIds(definitionId: string): string[] {
-  return splitLines(editAttributeValues.value[definitionId]);
-}
-
-const isLockedEntry = (_definitionId: string, _id: string) => false;
 
 /** What an introducer field can point at: any other connection, or any source. */
 const introducerTargets = computed(() => [
@@ -458,7 +447,7 @@ watch(() => props.attributeDefinitions.map((d) => `${d.id}:${d.type}`).join(',')
 /** v-model for a relationship field's picker: the related connections' ids. */
 function relationshipBinding(definitionId: string) {
   return {
-    modelValue: shownRelationIds(definitionId),
+    modelValue: splitLines(editAttributeValues.value[definitionId]),
     'onUpdate:modelValue': (ids: string | string[]) => {
       editAttributeValues.value[definitionId] = (Array.isArray(ids) ? ids : [ids]).join('\n');
     },
@@ -847,16 +836,13 @@ async function remove(): Promise<void> {
           multiple
           placeholder="Add a connection…"
           :aria-label="`Connections for ${definition.label}`"
-          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords, disabled: isLockedEntry(definition.id, c.id) }))"
+          :options="relatableConnections.map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords }))"
           :disabled="!decrypted"
         />
-        <ul v-if="shownRelationIds(definition.id).length" class="list-unstyled mt-2 mb-0">
-          <li v-for="id in shownRelationIds(definition.id)" :key="id" class="d-flex align-items-center gap-2 mb-1">
+        <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">
+          <li v-for="id in splitLines(editAttributeValues[definition.id])" :key="id" class="d-flex align-items-center gap-2 mb-1">
             <ConnectionAvatar :src="connectionRefAvatar(id)" />
             <span>{{ connectionRefLabel(id) ?? '?' }}</span>
-            <span v-if="isLockedEntry(definition.id, id)" class="text-body-secondary" title="Introduced you to this connection. Added automatically from their introducer field, so it can't be removed here." role="img" aria-label="Introduced you to this connection (automatic)">
-              <AppIcon :icon="UserPlusIcon" />
-            </span>
             <BButton
               v-if="connectionRefLabel(id) !== null"
               size="sm"

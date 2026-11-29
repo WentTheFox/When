@@ -59,7 +59,6 @@ const props = defineProps<{
   identifierListDefinitions: { id: string; label_ciphertext: string }[];
   booleanDefinitions: { id: string; label_ciphertext: string }[];
   primaryIntroducerDefinitions: { id: string; label_ciphertext: string; type: string }[];
-  introducedByDefinitions: { id: string; label_ciphertext: string; type: string }[];
   alternativeNamesDefinitions: { id: string; label_ciphertext: string; type: string }[];
   graphFieldDefinitions: { id: string; label_ciphertext: string; type: string }[];
   connectionSources: { id: string; name_ciphertext: string; color_key: string | null }[];
@@ -340,8 +339,6 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
           :selected-id="settings.alternative_names_definition_id"
           :primary-introducer-definitions="primaryIntroducerDefinitions"
           :selected-primary-introducer-id="settings.primary_introducer_definition_id"
-          :introduced-by-definitions="introducedByDefinitions"
-          :selected-introduced-by-id="settings.introduced_by_definition_id"
           :graph-definitions="graphFieldDefinitions"
           :selected-graph-ids="settings.graph_field_ids"
         />

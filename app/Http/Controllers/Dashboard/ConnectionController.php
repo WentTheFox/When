@@ -86,7 +86,6 @@ class ConnectionController extends Controller
             // The custom field listing a connection's other names; the connection search matches on it too.
             'alternativeNamesFieldId' => $user->alternative_names_definition_id,
             // The relationship field (a Settings choice) where a connection lists whoever introduced it, automatically.
-            'introducedFieldId' => $user->introduced_by_definition_id,
             // The introducer field a source's "introduced to by" connections live in.
             'primaryIntroducerFieldId' => $user->primary_introducer_definition_id,
         ]);

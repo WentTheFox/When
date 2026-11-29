@@ -17,7 +17,6 @@ export interface Settings {
   /** The identifier_list or multi-line custom field listing a connection's other names; null = search by name only. */
   alternative_names_definition_id: string | null;
   /** The relationship field where a connection lists whoever introduced it; null = not listed. */
-  introduced_by_definition_id: string | null;
   /** The introducer field a source's "introduced to by" connections are written to; null = the source option is off. */
   primary_introducer_definition_id: string | null;
   graph_field_ids: string[];
