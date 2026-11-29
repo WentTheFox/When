@@ -685,24 +685,36 @@ async function remove(): Promise<void> {
       </div>
     </div>
 
-    <div class="row">
-      <div class="col-md-6">
-        <BFormGroup label="Name" class="mb-3">
-          <EncryptedInput v-model="editName" :ciphertext="connection.name_ciphertext" :pending="!decrypted" type="text" size="sm" />
-        </BFormGroup>
-      </div>
-      <div class="col-md-6">
-        <BFormGroup label="Sources" class="mb-3">
-          <SearchableSelect
-            v-model="sourcesAndIntroducers"
-            multiple
-            placeholder="(none)"
-            :options="sourceListOptions"
-          />
-          <div v-if="primaryIntroducerFieldId" class="form-text">Sources this connection was met through, and connections that introduced it.</div>
-        </BFormGroup>
-      </div>
-    </div>
+    <BFormGroup label="Name" class="mb-3">
+      <EncryptedInput v-model="editName" :ciphertext="connection.name_ciphertext" :pending="!decrypted" type="text" size="sm" />
+    </BFormGroup>
+    <BFormGroup label="Sources" class="mb-3">
+      <SearchableSelect
+        v-model="sourcesAndIntroducers"
+        multiple
+        placeholder="(none)"
+        aria-label="Sources and introducers"
+        :options="sourceListOptions"
+      />
+      <ul v-if="sourcesAndIntroducers.length" class="list-unstyled mt-2 mb-0">
+        <li v-for="id in sourcesAndIntroducers" :key="id" class="d-flex align-items-center gap-2 mb-1">
+          <SourceBadge v-if="introducerTarget(id)?.sourceIcon" :icon-key="introducerTarget(id)?.sourceIcon ?? ''" :color-key="introducerTarget(id)?.swatch ?? null" size="1.5rem" />
+          <ConnectionAvatar v-else :src="introducerTarget(id)?.avatar ?? null" />
+          <span>{{ introducerTarget(id)?.label ?? '?' }}</span>
+          <BButton
+            v-if="introducerTarget(id)"
+            size="sm"
+            variant="outline-secondary"
+            :aria-label="`Open ${introducerTarget(id)?.label}`"
+            :title="`Open ${introducerTarget(id)?.label}`"
+            @click="openRelationship({ otherId: id, otherName: introducerTarget(id)?.label ?? '', source: isSourceTarget(id) })"
+          >
+            <AppIcon :icon="ArrowRightIcon" /> Open
+          </BButton>
+        </li>
+      </ul>
+      <div v-if="primaryIntroducerFieldId" class="form-text">Sources this connection was met through, and connections that introduced it.</div>
+    </BFormGroup>
     <BFormGroup v-if="linkedIdentities.length" label="Preferred identity" label-for="preferred-identity" class="mb-3">
       <BFormSelect
         id="preferred-identity"
