@@ -1967,6 +1967,10 @@ async function removeSource(id: string): Promise<void> {
   try {
     await axios.delete(`/dashboard/connection-sources/${id}`);
     sourceItems.value = sourceItems.value.filter((s) => s.id !== id);
+    // The server dropped the source from its connections; mirror that, or a later save would send the dead id along.
+    for (const connection of connections.value) {
+      if (connection.source_ids.includes(id)) connection.source_ids = connection.source_ids.filter((sourceId) => sourceId !== id);
+    }
   } catch (error) {
     console.error(error);
   }

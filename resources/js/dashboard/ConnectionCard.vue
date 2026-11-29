@@ -176,9 +176,12 @@ const shownIntroducers = computed(() => {
   return [...new Set([...own, ...otherIntroducers.value])];
 });
 
+/** The chosen sources that still exist: one deleted while this card was open must not be shown, saved, or mistaken for an introducer. */
+const liveSourceIds = () => editSourceIds.value.filter((id) => props.sources.some((s) => s.id === id));
+
 /** The Sources list holds sources (stored on the connection) and introducing connections (stored on theirs). */
 const sourcesAndIntroducers = computed({
-  get: () => [...editSourceIds.value, ...shownIntroducers.value],
+  get: () => [...liveSourceIds(), ...shownIntroducers.value],
   set: (ids: string[]) => {
     const sourceIds = new Set(props.sources.map((s) => s.id));
     editSourceIds.value = ids.filter((id) => sourceIds.has(id));
@@ -652,7 +655,7 @@ async function save(): Promise<void> {
     const mirrors = [...await mirrorRelationships(), ...await mirrorIntroducers()];
 
     const { data } = await axios.patch(`/dashboard/connections/${props.connection.id}`, {
-      source_ids: editSourceIds.value,
+      source_ids: liveSourceIds(),
       name_ciphertext: await encryptString(key, editName.value),
       attribute_values: values,
       ...(mirrors.length ? { mirror_values: mirrors } : {}),
