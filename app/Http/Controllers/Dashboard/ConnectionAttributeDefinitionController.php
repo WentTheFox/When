@@ -38,7 +38,7 @@ class ConnectionAttributeDefinitionController extends Controller
     /**
      * Rename and/or update a choice field's options. The type changes only through migrate(),
      * since existing values are stored in the column that type dictates. The options blob is E2EE, so the server cannot verify the
-     * change is additive (new choices / reordering only); the client enforces it.
+     * change: the client only adds, reorders, and drops a choice that no connection holds.
      */
     public function update(Request $request, string $definition): JsonResponse
     {

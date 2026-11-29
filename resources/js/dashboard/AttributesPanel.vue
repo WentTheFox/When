@@ -52,6 +52,8 @@ const props = defineProps<{
   definitions: DefinitionItem[];
   /** How many connections currently hold a value for each field (definition id to count). */
   usage: Record<string, number>;
+  /** The choices some connection holds, per choice / multiple choice field; null while still being read. Only the others can be deleted. */
+  choiceUsage?: Record<string, string[] | null>;
   /** Fields that site features depend on (field id to feature labels); those can't be deleted. */
   fieldFeatures: Record<string, string[]>;
   /** Which field types each feature (by label) can use. */
@@ -140,9 +142,16 @@ function addOption(): void {
   newOption.value = '';
 }
 
-/** Only options not yet saved can be dropped again; saved ones stay. */
-function removeUnsavedOption(index: number): void {
-  if ((selected.value?.options ?? []).includes(editOptions.value[index])) return;
+/** A saved choice can be deleted only when no connection holds it (and only once that is known); one not saved yet can always be dropped. */
+function canRemoveOption(option: string): boolean {
+  if (!(selected.value?.options ?? []).includes(option)) return true;
+  const used = selected.value ? props.choiceUsage?.[selected.value.id] : undefined;
+
+  return !!used && !used.includes(option);
+}
+
+function removeOption(index: number): void {
+  if (!canRemoveOption(editOptions.value[index])) return;
   editOptions.value.splice(index, 1);
 }
 
@@ -301,11 +310,12 @@ function add(): void {
                 <BButton size="sm" variant="outline-secondary" :disabled="index === 0" :aria-label="`Move ${option} up`" @click="moveOption(index, -1)">↑</BButton>
                 <BButton size="sm" variant="outline-secondary" :disabled="index === editOptions.length - 1" :aria-label="`Move ${option} down`" @click="moveOption(index, 1)">↓</BButton>
                 <BButton
-                  v-if="!selected.options.includes(option)"
                   size="sm"
                   variant="outline-danger"
-                  :aria-label="`Discard new choice ${option}`"
-                  @click="removeUnsavedOption(index)"
+                  :disabled="!canRemoveOption(option)"
+                  :aria-label="selected.options.includes(option) ? `Delete choice ${option}` : `Discard new choice ${option}`"
+                  :title="canRemoveOption(option) ? undefined : 'Some connection uses this choice, so it can\'t be deleted.'"
+                  @click="removeOption(index)"
                 >
                   ×
                 </BButton>
@@ -315,7 +325,7 @@ function add(): void {
               <BFormInput v-model="newOption" type="text" size="sm" placeholder="New choice" @keyup.enter="addOption" />
               <BButton size="sm" variant="outline-secondary" :disabled="!newOption.trim() || editOptions.includes(newOption.trim())" @click="addOption">Add</BButton>
             </div>
-            <div class="form-text mt-2">You can add choices and reorder them. Saved choices can't be renamed or removed, since connections may already use them.</div>
+            <div class="form-text mt-2">You can add choices and reorder them. Saved choices can't be renamed, and can only be deleted while no connection uses them. Deleting takes effect with Save choices.</div>
             <BButton size="sm" variant="primary" class="mt-3" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
           </BFormGroup>
           <dl class="row small mb-3">

@@ -351,6 +351,47 @@ async function migrateIntroducedField(): Promise<void> {
   }
 }
 
+/**
+ * Which choices of each choice / multiple choice field some connection holds, so a choice nobody uses can be deleted.
+ * Values are E2EE, so this is worked out here; null for a field while its values are still being read (nothing is deletable then).
+ */
+const choiceUsage = ref<Record<string, string[] | null>>({});
+let choiceUsageRun = 0;
+
+watch(
+  () => [
+    vaultUnlocked.value,
+    definitions.value.filter((d) => d.type === 'radio' || d.type === 'multi_choice').map((d) => d.id).join(','),
+    connections.value.map((c) => c.attribute_values.map((v) => `${v.attribute_definition_id}:${v.value_ciphertext ?? ''}`).join('|')).join(';'),
+  ],
+  async () => {
+    const run = ++choiceUsageRun;
+    const fields = new Map(definitions.value.filter((d) => d.type === 'radio' || d.type === 'multi_choice').map((d) => [d.id, d.type]));
+    choiceUsage.value = Object.fromEntries([...fields.keys()].map((id) => [id, null]));
+    if (!vaultUnlocked.value || fields.size === 0) return;
+
+    const used: Record<string, Set<string>> = Object.fromEntries([...fields.keys()].map((id) => [id, new Set<string>()]));
+    let failed = false;
+    for (const connection of connections.value) {
+      for (const value of connection.attribute_values) {
+        const type = fields.get(value.attribute_definition_id);
+        if (!type || !value.value_ciphertext) continue;
+        try {
+          const plain = await decryptString(await getRecordKey(connection.id), value.value_ciphertext);
+          for (const entry of type === 'radio' ? [plain] : listEntries(plain)) if (entry !== '') used[value.attribute_definition_id].add(entry);
+        } catch (error) {
+          console.error(error);
+          failed = true;
+        }
+      }
+    }
+
+    if (run !== choiceUsageRun || failed) return;
+    choiceUsage.value = Object.fromEntries(Object.entries(used).map(([id, set]) => [id, [...set]]));
+  },
+  { immediate: true },
+);
+
 /** The picture of the linked account that stands for the connection (its preferred identity), or null. */
 function avatarOf(connection: ConnectionRow): string | null {
   return identityPicture(connection.preferred_identity, {
@@ -1985,7 +2026,7 @@ async function renameDefinition(id: string, label: string): Promise<void> {
   }
 }
 
-/** Additive only: the panel passes the existing choices (possibly reordered) plus any new ones. */
+/** The panel passes the choices as they should be: the existing ones (possibly reordered), new ones, minus any it let the owner delete because no connection holds them. */
 async function updateDefinitionOptions(id: string, choices: string[]): Promise<void> {
   if (!dataReady.value) return;
   try {
@@ -2374,6 +2415,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           v-model:selected-id="selectedDefinitionId"
           :definitions="definitionItems"
           :usage="definitionUsage"
+          :choice-usage="choiceUsage"
           :field-features="fieldFeatures"
           :field-feature-types="fieldFeatureTypes"
           :migrations="fieldMigrations"
