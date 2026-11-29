@@ -22,6 +22,7 @@ import { useVault } from '../useVault';
 import { layoutGraph, radialLayout } from './layout';
 import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
+import { layoutTransition } from './transition';
 import { buildIntroducerEdges, buildMembershipEdges, buildRelationshipEdges } from './relationshipEdges';
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
 import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewport';
@@ -152,14 +153,14 @@ const badges = computed(() => {
 
   return active.value.nodes.flatMap((node) => {
     const icon = node.type === 'source' ? iconOf(node.id) : null;
-    const at = positions.value.get(node.id);
+    const at = posOf(node.id);
     if (!icon || !at) return [];
 
     const s = worldToScreen(view, at);
     const r = radiusOf(node);
     if (s.x < -r || s.y < -r || s.x > size.width + r || s.y > size.height + r) return [];
 
-    return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id) }];
+    return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id), alpha: alphaOf(node.id) }];
   });
 });
 
@@ -248,9 +249,8 @@ function draw(): void {
   ctx.clearRect(0, 0, size.width, size.height);
 
   const dark = resolvedTheme.value === 'dark';
-  const pos = positions.value;
   const screen = (id: string): Point | null => {
-    const p = pos.get(id);
+    const p = posOf(id);
     return p ? worldToScreen(view, p) : null;
   };
   const inView = (p: Point, r: number) => p.x > -r && p.y > -r && p.x < size.width + r && p.y < size.height + r;
@@ -307,7 +307,7 @@ function draw(): void {
     const r = radiusOf(node);
     if (!inView(p, r + 40)) return;
 
-    ctx.globalAlpha = dimmed(node.id) ? 0.2 : 1;
+    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * alphaOf(node.id);
     const picture = showPictures && node.type === 'connection' ? pictureOf(node.id) : null;
     const img = picture ? imageFor(picture) : null;
 
@@ -388,6 +388,82 @@ function setView(next: View, animate = true): void {
   animationFrame = requestAnimationFrame(step);
 }
 
+// ---- node animation --------------------------------------------------------------------------------------
+
+/** How long nodes take to glide from the old layout to the new one (focusing, clearing, new edges arriving). */
+const NODE_ANIM_MS = 450;
+/** The layout on screen: the one the nodes are animating to (or resting in). */
+let shownPositions = new Map<string, Point>();
+/** Where each node was when the current animation began; empty once it has finished. */
+let animFrom = new Map<string, Point>();
+/** Nodes that were not on screen before this layout: they fade in from a neighbour. */
+const entering = new Set<string>();
+let animStart = 0;
+let nodeAnimation = 0;
+
+const rawProgress = () => (animStart === 0 ? 1 : Math.min(1, (performance.now() - animStart) / NODE_ANIM_MS));
+const eased = () => 1 - Math.pow(1 - rawProgress(), 3);
+
+/** Where a node is drawn right now: part of the way from its old spot to its new one while animating. */
+function posOf(id: string): Point | undefined {
+  const to = shownPositions.get(id);
+  const from = animFrom.get(id);
+  if (!to || !from) return to;
+
+  const e = eased();
+
+  return { x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+}
+
+const alphaOf = (id: string): number => (entering.has(id) ? eased() : 1);
+
+function stopNodeAnimation(): void {
+  cancelAnimationFrame(nodeAnimation);
+  animFrom = new Map();
+  entering.clear();
+  animStart = 0;
+}
+
+function runNodeAnimation(): void {
+  cancelAnimationFrame(nodeAnimation);
+  const step = () => {
+    if (rawProgress() >= 1) {
+      stopNodeAnimation();
+      draw();
+      return;
+    }
+    draw();
+    nodeAnimation = requestAnimationFrame(step);
+  };
+  nodeAnimation = requestAnimationFrame(step);
+}
+
+// A new layout (a node focused, the focus cleared, edges arriving) glides there from wherever the nodes are now,
+// including part-way through an earlier glide. The first layout just appears.
+watch(positions, (next) => {
+  const visible = new Map<string, Point>();
+  for (const id of shownPositions.keys()) {
+    const p = posOf(id);
+    if (p) visible.set(id, p);
+  }
+
+  shownPositions = next;
+  animFrom = new Map();
+  entering.clear();
+  if (visible.size === 0 || reducedMotion()) {
+    animStart = 0;
+    scheduleDraw();
+    return;
+  }
+
+  const transition = layoutTransition(visible, next, active.value.edges);
+  animFrom = transition.from;
+  transition.entering.forEach((id) => entering.add(id));
+
+  animStart = performance.now();
+  runNodeAnimation();
+}, { immediate: true });
+
 function fitView(animate = true): void {
   setView(fitTo([...positions.value.values()], size), animate);
 }
@@ -430,10 +506,9 @@ const local = (e: PointerEvent | WheelEvent): Point => {
 };
 
 function hitTest(p: Point): GraphNode | null {
-  const pos = positions.value;
   const nodes = active.value.nodes;
   for (let i = nodes.length - 1; i >= 0; i--) {
-    const at = pos.get(nodes[i].id);
+    const at = posOf(nodes[i].id);
     if (!at) continue;
     const s = worldToScreen(view, at);
     const r = radiusOf(nodes[i]) + 3;
@@ -597,6 +672,7 @@ onMounted(async () => {
 onUnmounted(() => {
   resizeObserver?.disconnect();
   cancelAnimationFrame(animationFrame);
+  cancelAnimationFrame(nodeAnimation);
 });
 
 const focusIsSource = computed(() => !!focusId.value && nodeById.value.get(focusId.value)?.type === 'source');
@@ -626,7 +702,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
       :key="badge.id"
       class="wtf-map-badge"
       :class="{ 'is-focus': trail.includes(badge.id), 'is-hover': badge.id === hover?.id, 'is-match': badge.match, 'is-dim': badge.dim }"
-      :style="{ left: `${badge.x}px`, top: `${badge.y}px`, width: `${badge.diameter}px`, height: `${badge.diameter}px`, fontSize: `${badge.diameter * 0.62}px` }"
+      :style="{ left: `${badge.x}px`, top: `${badge.y}px`, width: `${badge.diameter}px`, height: `${badge.diameter}px`, fontSize: `${badge.diameter * 0.62}px`, opacity: badge.dim ? undefined : badge.alpha }"
     >
       <SourceBadge :icon-key="badge.icon" :color-key="badge.color_key" size="100%" />
     </div>

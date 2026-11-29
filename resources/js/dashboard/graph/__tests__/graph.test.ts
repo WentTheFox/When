@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { arrowsFor } from '../arrows';
 import { layoutGraph, radialLayout } from '../layout';
 import { focusSubgraph } from '../neighbourhood';
+import { layoutTransition } from '../transition';
 import type { GraphEdge, GraphNode } from '../types';
 import { fitTo, MAX_SCALE, MIN_SCALE, screenToWorld, worldToScreen, zoomAt } from '../viewport';
 
@@ -118,5 +119,21 @@ describe('arrowsFor: member links', () => {
     ]);
 
     expect(lines.map((e) => `${e.from}>${e.to}:${e.kind}`)).toEqual(['a>s:introduced', 'b>t:introducer', 'c>u:member']);
+  });
+});
+
+describe('layoutTransition', () => {
+  const at = (x: number, y: number) => ({ x, y });
+
+  it('moves a shown node from where it is, and grows a new one out of a shown neighbour', () => {
+    const visible = new Map([['a', at(0, 0)], ['b', at(10, 10)]]);
+    const next = new Map([['a', at(5, 5)], ['c', at(20, 20)], ['d', at(30, 30)]]);
+    const { from, entering } = layoutTransition(visible, next, [{ from: 'a', to: 'c', kind: 'mutual' }]);
+
+    expect(from.get('a')).toEqual(at(0, 0));
+    expect(from.get('c')).toEqual(at(0, 0));
+    expect(from.get('d')).toEqual(at(30, 30));
+    expect([...entering].sort()).toEqual(['c', 'd']);
+    expect(from.has('b')).toBe(false);
   });
 });
