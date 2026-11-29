@@ -125,14 +125,20 @@ function featuresOf(id: string): string[] {
 /** Choice editing is additive only: existing choices can be reordered but not edited or removed (values hold them verbatim). */
 const editOptions = ref<string[]>([]);
 const newOption = ref('');
+/** Saved choices marked for deletion: still listed (struck through) until Save choices, and a second click on × takes the mark off again. */
+const doomedOptions = ref<string[]>([]);
 watch(selected, (current) => {
   editOptions.value = [...(current?.options ?? [])];
+  doomedOptions.value = [];
   newOption.value = '';
 }, { immediate: true, deep: true });
 
+/** What the field's choices will be once saved. */
+const keptOptions = computed(() => editOptions.value.filter((o) => !doomedOptions.value.includes(o)));
+
 const optionsUnchanged = computed(() => {
   const original = selected.value?.options ?? [];
-  return editOptions.value.length === original.length && editOptions.value.every((o, i) => o === original[i]);
+  return keptOptions.value.length === original.length && keptOptions.value.every((o, i) => o === original[i]);
 });
 
 function addOption(): void {
@@ -150,9 +156,17 @@ function canRemoveOption(option: string): boolean {
   return !!used && !used.includes(option);
 }
 
+/** An unsaved choice is simply dropped; a saved one is marked for deletion (or unmarked), and goes when the choices are saved. */
 function removeOption(index: number): void {
-  if (!canRemoveOption(editOptions.value[index])) return;
-  editOptions.value.splice(index, 1);
+  const option = editOptions.value[index];
+  if (!(selected.value?.options ?? []).includes(option)) {
+    editOptions.value.splice(index, 1);
+
+    return;
+  }
+
+  if (doomedOptions.value.includes(option)) doomedOptions.value = doomedOptions.value.filter((o) => o !== option);
+  else if (canRemoveOption(option)) doomedOptions.value = [...doomedOptions.value, option];
 }
 
 function moveOption(index: number, delta: number): void {
@@ -164,7 +178,7 @@ function moveOption(index: number, delta: number): void {
 
 function saveOptions(): void {
   if (!selected.value || pending.value || optionsUnchanged.value) return;
-  emit('updateOptions', selected.value.id, [...editOptions.value]);
+  emit('updateOptions', selected.value.id, [...keptOptions.value]);
 }
 
 const renameUnchanged = computed(() => editLabel.value.trim() === (selected.value?.label ?? ''));
@@ -306,18 +320,19 @@ function add(): void {
           >
             <ul class="list-unstyled mb-2">
               <li v-for="(option, index) in editOptions" :key="option" class="d-flex align-items-center gap-1 mb-1">
-                <span class="flex-grow-1">{{ option }}</span>
+                <span class="flex-grow-1" :class="{ 'text-decoration-line-through text-body-secondary': doomedOptions.includes(option) }">{{ option }}</span>
+                <span v-if="doomedOptions.includes(option)" class="small text-danger">deleted on save</span>
                 <BButton size="sm" variant="outline-secondary" :disabled="index === 0" :aria-label="`Move ${option} up`" @click="moveOption(index, -1)">↑</BButton>
                 <BButton size="sm" variant="outline-secondary" :disabled="index === editOptions.length - 1" :aria-label="`Move ${option} down`" @click="moveOption(index, 1)">↓</BButton>
                 <BButton
                   size="sm"
-                  variant="outline-danger"
-                  :disabled="!canRemoveOption(option)"
-                  :aria-label="selected.options.includes(option) ? `Delete choice ${option}` : `Discard new choice ${option}`"
-                  :title="canRemoveOption(option) ? undefined : 'Some connection uses this choice, so it can\'t be deleted.'"
+                  :variant="doomedOptions.includes(option) ? 'outline-secondary' : 'outline-danger'"
+                  :disabled="!doomedOptions.includes(option) && !canRemoveOption(option)"
+                  :aria-label="doomedOptions.includes(option) ? `Keep choice ${option}` : selected.options.includes(option) ? `Delete choice ${option}` : `Discard new choice ${option}`"
+                  :title="doomedOptions.includes(option) ? 'Keep this choice after all' : canRemoveOption(option) ? undefined : 'Some connection uses this choice, so it can\'t be deleted.'"
                   @click="removeOption(index)"
                 >
-                  ×
+                  {{ doomedOptions.includes(option) ? '↶' : '×' }}
                 </BButton>
               </li>
             </ul>
@@ -325,7 +340,7 @@ function add(): void {
               <BFormInput v-model="newOption" type="text" size="sm" placeholder="New choice" @keyup.enter="addOption" />
               <BButton size="sm" variant="outline-secondary" :disabled="!newOption.trim() || editOptions.includes(newOption.trim())" @click="addOption">Add</BButton>
             </div>
-            <div class="form-text mt-2">You can add choices and reorder them. Saved choices can't be renamed, and can only be deleted while no connection uses them. Deleting takes effect with Save choices.</div>
+            <div class="form-text mt-2">You can add choices and reorder them. Saved choices can't be renamed, and can only be deleted while no connection uses them. A deleted choice also leaves any icon rule that uses it (a rule left with no choices is removed). Deleting takes effect with Save choices; × again undoes it before then.</div>
             <BButton size="sm" variant="primary" class="mt-3" :disabled="pending || optionsUnchanged" @click="saveOptions">Save choices</BButton>
           </BFormGroup>
           <dl class="row small mb-3">
@@ -380,7 +395,7 @@ function add(): void {
           />
           <IconRulesEditor
             :type="selected.type"
-            :choices="editOptions"
+            :choices="keptOptions"
             :saved-choices="selected.options"
             :parsed="iconRuleSets[selected.id]"
             :pending="pending"

@@ -2032,11 +2032,32 @@ async function updateDefinitionOptions(id: string, choices: string[]): Promise<v
   try {
     const key = await getRecordKey(id);
     const optionsCiphertext = await encryptString(key, JSON.stringify({ choices }));
-    await axios.patch(`/dashboard/connection-attribute-definitions/${id}`, { options_ciphertext: optionsCiphertext });
     const definition = definitionItems.value.find((d) => d.id === id);
+
+    // Rules that name a deleted choice lose it in the same step; a rule left with none is removed.
+    let rulesCiphertext: string | null = null;
+    const parsed = ruleSets.value[id];
+    if (parsed?.kind === 'ok') {
+      const rules = parsed.set.rules.flatMap((rule) => {
+        if (rule.condition.op !== 'choiceIn') return [rule];
+        const kept = rule.condition.choices.filter((c) => choices.includes(c));
+        if (kept.length === rule.condition.choices.length) return [rule];
+
+        return kept.length === 0 ? [] : [{ ...rule, condition: { ...rule.condition, choices: kept } }];
+      });
+      if (rules.length !== parsed.set.rules.length || rules.some((rule, i) => rule !== parsed.set.rules[i])) {
+        rulesCiphertext = await encryptString(key, serializeIconRules({ ...parsed.set, rules }));
+      }
+    }
+
+    await axios.patch(`/dashboard/connection-attribute-definitions/${id}`, {
+      options_ciphertext: optionsCiphertext,
+      ...(rulesCiphertext ? { icon_rules_ciphertext: rulesCiphertext } : {}),
+    });
     if (definition) {
       definition.options_ciphertext = optionsCiphertext;
       definition.options = choices;
+      if (rulesCiphertext) definition.icon_rules_ciphertext = rulesCiphertext;
     }
   } catch (error) {
     console.error(error);
