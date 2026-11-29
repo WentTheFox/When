@@ -33,6 +33,7 @@ final class CustomFieldTypeFixtures
             'email' => ['label' => 'Email', 'kind' => 'text', 'input' => 'e2e@example.com', 'expect' => 'e2e@example.com'],
             'phone' => ['label' => 'Phone', 'kind' => 'text', 'input' => '+36 30 123 4567', 'expect' => '+36 30 123 4567'],
             'radio' => ['label' => 'Closeness', 'kind' => 'radio', 'input' => 'Close friend', 'expect' => 'Close friend'],
+            'multi_choice' => ['label' => 'Activities', 'kind' => 'multi', 'input' => ['Gaming', 'Music'], 'expect' => ['Gaming', 'Music']],
             'country' => ['label' => 'Country', 'kind' => 'search', 'input' => 'Hungary', 'expect' => 'Hungary'],
             'language' => ['label' => 'Languages', 'kind' => 'multi', 'input' => ['German', 'Japanese'], 'expect' => ['German', 'Japanese']],
             'timezone' => ['label' => 'Time zones', 'kind' => 'multi', 'input' => ['Europe/Budapest', 'Asia/Tokyo'], 'expect' => ['Europe/Budapest', 'Asia/Tokyo']],

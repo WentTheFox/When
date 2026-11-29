@@ -1880,7 +1880,7 @@ async function addDefinition(label: string, type: string, choices: string[]): Pr
   try {
     const id = crypto.randomUUID();
     const key = await createRecordKey(id);
-    const optionsCiphertext = type === 'radio' ? await encryptString(key, JSON.stringify({ choices })) : null;
+    const optionsCiphertext = type === 'radio' || type === 'multi_choice' ? await encryptString(key, JSON.stringify({ choices })) : null;
     const labelCiphertext = await encryptString(key, label);
     await axios.post('/dashboard/connection-attribute-definitions', {
       id,
@@ -2124,8 +2124,10 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
       }
     }
 
-    const choices = to === 'radio' ? [...BOOLEAN_CHOICES] : [];
-    const optionsCiphertext = to === 'radio' ? await encryptString(definitionKey, JSON.stringify({ choices })) : null;
+    // A choice field becoming a multiple choice one keeps its choices (the server keeps the blob too).
+    const keepChoices = to === 'multi_choice';
+    const choices = keepChoices ? [...definition.options] : to === 'radio' ? [...BOOLEAN_CHOICES] : [];
+    const optionsCiphertext = keepChoices ? definition.options_ciphertext : to === 'radio' ? await encryptString(definitionKey, JSON.stringify({ choices })) : null;
 
     // Rules that make no sense for the new type would be ignored silently; drop them in the same step.
     let iconRulesCiphertext: string | null = null;

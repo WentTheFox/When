@@ -245,6 +245,7 @@ class ConnectionsDemoSeeder extends Seeder
             'email' => ['Email', 'email', null],
             'phone' => ['Phone', 'phone', null],
             'closeness' => ['Closeness', 'radio', ['Acquaintance', 'Friend', 'Close friend', 'Family']],
+            'activities' => ['Activities', 'multi_choice', ['Gaming', 'Music', 'Art', 'Sports']],
             'interests' => ['Interests', 'list', null],
             'links' => ['Links', 'link_list', null],
             'introduced_by' => ['Introduced by', 'connection', null],

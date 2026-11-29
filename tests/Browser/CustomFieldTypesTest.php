@@ -107,7 +107,6 @@ class CustomFieldTypesTest extends DuskTestCase
         $root = $card.' .searchable-select:has(> button[aria-label="Custom field to add"])';
         $this->openDropdown($browser, $root);
         $this->searchAndPick($browser, $root, $label);
-        $this->clickCardButton($browser, $card, 'Add field');
     }
 
     /** @param  array{kind: string, input: string|int|list<string>, expect: string|list<string>}  $fixture */

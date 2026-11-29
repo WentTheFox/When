@@ -51,6 +51,10 @@ final class FieldMigrations
         $paths[] = self::path('textarea', 'text', self::TIER_E2EE, true);
         $paths[] = self::path('radio', 'textarea', self::TIER_E2EE);
         $paths[] = self::path('radio', 'list', self::TIER_E2EE);
+        // A choice becomes a one-entry selection; its choices are kept (the controller leaves the options blob alone).
+        $paths[] = self::path('radio', 'multi_choice', self::TIER_E2EE);
+        $paths[] = self::path('multi_choice', 'list', self::TIER_E2EE);
+        $paths[] = self::path('multi_choice', 'textarea', self::TIER_E2EE);
         $paths[] = self::path('text', 'list', self::TIER_E2EE, true);
         $paths[] = self::path('textarea', 'list', self::TIER_E2EE, true);
         $paths[] = self::path('list', 'textarea', self::TIER_E2EE);

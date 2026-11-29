@@ -42,8 +42,8 @@ export function featuresBrokenBy(usedBy: string[], types: Record<string, string[
  * empty and is removed. `text` is the decrypted old value.
  */
 export function convertedText(from: string, to: string, text: string): string {
-  if (to === 'list') return paddedListText(text);
-  if (to === 'textarea' && from === 'list') return listText(text);
+  if (to === 'list' || to === 'multi_choice') return paddedListText(text);
+  if (to === 'textarea' && (from === 'list' || from === 'multi_choice')) return listText(text);
   if (to === 'text' && from === 'textarea') return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '').join(' ');
 
   return text;

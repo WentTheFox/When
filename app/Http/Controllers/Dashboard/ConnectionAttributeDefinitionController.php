@@ -24,7 +24,7 @@ class ConnectionAttributeDefinitionController extends Controller
             'id' => ['required', 'uuid', 'unique:connection_attribute_definitions,id'],
             'label_ciphertext' => ['required', 'string'],
             'type' => ['required', Rule::in(ConnectionAttributeDefinition::TYPES)],
-            // Only meaningful for 'radio' (JSON-encoded {"choices": [...]},
+            // Only meaningful for 'radio' and 'multi_choice' (JSON-encoded {"choices": [...]},
             // client-encrypted with this definition's own record key — same
             // key as label_ciphertext, not any connection's key.
             'options_ciphertext' => ['nullable', 'string'],
@@ -54,7 +54,7 @@ class ConnectionAttributeDefinitionController extends Controller
             'icon_rules_ciphertext' => ['required_without_all:label_ciphertext,options_ciphertext', 'string'],
         ]);
 
-        if (isset($data['options_ciphertext']) && $definition->type !== 'radio') {
+        if (isset($data['options_ciphertext']) && ! in_array($definition->type, ['radio', 'multi_choice'], true)) {
             throw ValidationException::withMessages(['options_ciphertext' => 'Only a choice field has options.']);
         }
 
@@ -216,7 +216,12 @@ class ConnectionAttributeDefinitionController extends Controller
                 $converted++;
             }
 
-            $update = ['type' => $data['to'], 'options_ciphertext' => $data['to'] === 'radio' ? $data['options_ciphertext'] : null];
+            $update = ['type' => $data['to'], 'options_ciphertext' => match ($data['to']) {
+                'radio' => $data['options_ciphertext'],
+                // A choice field becoming a multiple choice one keeps its choices.
+                'multi_choice' => $definition->options_ciphertext,
+                default => null,
+            }];
             if (! empty($data['icon_rules_ciphertext'])) {
                 $update['icon_rules_ciphertext'] = $data['icon_rules_ciphertext'];
             }

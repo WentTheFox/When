@@ -326,7 +326,7 @@ async function decryptAll(): Promise<void> {
     name.value = await decryptString(key, props.connection.name_ciphertext);
 
     const values: Record<string, string> = {};
-    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'relationship' || d.type === 'introducer' || d.type === 'source').map((d) => d.id));
+    const listIds = new Set(props.attributeDefinitions.filter((d) => d.type === 'list' || d.type === 'link_list' || d.type === 'multi_choice' || d.type === 'relationship' || d.type === 'introducer' || d.type === 'source').map((d) => d.id));
     for (const attributeValue of props.connection.attribute_values) {
       // Lists are edited as one entry per line, so they ride in the same string map as every other value.
       // Booleans ride in the same string map as 'true'/'false' ('' = unset).
@@ -445,6 +445,13 @@ function fieldBinding(definitionId: string) {
 }
 
 /** A choice field's options, led by "(unset)" (the empty value). */
+/** The picks of a multiple choice field: its choices, plus any stored pick that is no longer one of them (so it can still be unticked). */
+function multiChoiceOptions(definitionId: string, options: readonly string[]) {
+  const stale = splitLines(editAttributeValues.value[definitionId]).filter((v) => !options.includes(v));
+
+  return [...options, ...stale].map((option) => ({ value: option, text: option }));
+}
+
 function radioChoices(options: readonly string[]) {
   return [{ value: '', text: '(unset)' }, ...options.map((option) => ({ value: option, text: option }))];
 }
@@ -583,7 +590,7 @@ async function save(): Promise<void> {
         values.push({ attribute_definition_id: definition.id, boolean_value: value === 'true' });
         continue;
       }
-      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'relationship' || definition.type === 'introducer' || definition.type === 'source') {
+      if (definition.type === 'list' || definition.type === 'link_list' || definition.type === 'multi_choice' || definition.type === 'relationship' || definition.type === 'introducer' || definition.type === 'source') {
         // One ciphertext for the whole list, padded: the server learns neither the entries nor how many.
         const padded = paddedListText(value);
         if (padded !== '') values.push({ attribute_definition_id: definition.id, value_ciphertext: await encryptString(key, padded) });
@@ -893,6 +900,17 @@ async function remove(): Promise<void> {
         :name="`field-${definition.id}`"
         :disabled="!decrypted"
       />
+      <div v-else-if="definition.type === 'multi_choice'">
+        <SearchableSelect
+          v-bind="relationshipBinding(definition.id)"
+          multiple
+          placeholder="Pick one or more…"
+          :aria-label="`Choices for ${definition.label}`"
+          :options="multiChoiceOptions(definition.id, definition.options)"
+          :disabled="!decrypted"
+        />
+        <div class="form-text">End-to-end encrypted. Pick as many as apply.</div>
+      </div>
       <div v-else-if="definition.type === 'list'">
         <EncryptedInput
           v-model="editAttributeValues[definition.id]"

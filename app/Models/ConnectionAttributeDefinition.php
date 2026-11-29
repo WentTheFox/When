@@ -61,7 +61,7 @@ class ConnectionAttributeDefinition extends Model
      */
     public const TYPES = [
         'text', 'textarea', 'date', 'number', 'url', 'email', 'phone', 'radio', 'country', 'language', 'timezone',
-        'list', 'link_list', 'identifier', 'identifier_list', 'boolean', 'connection', 'relationship', 'introducer', 'source',
+        'list', 'link_list', 'identifier', 'identifier_list', 'boolean', 'connection', 'relationship', 'introducer', 'source', 'multi_choice',
     ];
 
     protected $fillable = [

@@ -145,6 +145,22 @@ class FieldMigrationsTest extends TestCase
         $this->assertSame('c', $row->fresh()->value_ciphertext);
     }
 
+    public function test_a_choice_field_becomes_a_multiple_choice_field_and_keeps_its_choices(): void
+    {
+        $user = User::factory()->create();
+        $definition = $this->definition($user, 'radio', ['options_ciphertext' => 'opts']);
+        $row = $this->value($user, $definition, ['value_ciphertext' => 'old']);
+
+        $this->migrate($user, $definition, 'multi_choice', ['values' => [
+            ['connection_id' => $row->connection_id, 'base_ciphertext' => 'old', 'value_ciphertext' => 'as-list'],
+        ]])->assertOk();
+
+        $definition->refresh();
+        $this->assertSame('multi_choice', $definition->type);
+        $this->assertSame('opts', $definition->options_ciphertext);
+        $this->assertSame('as-list', $row->fresh()->value_ciphertext);
+    }
+
     public function test_leaving_a_choice_field_drops_its_options(): void
     {
         $user = User::factory()->create();
@@ -203,7 +219,7 @@ class FieldMigrationsTest extends TestCase
 
     public function test_every_registered_path_starts_and_ends_at_a_known_type(): void
     {
-        $types = ['text', 'textarea', 'date', 'number', 'url', 'email', 'phone', 'radio', 'country', 'list', 'identifier', 'identifier_list', 'boolean', 'connection'];
+        $types = ['text', 'textarea', 'date', 'number', 'url', 'email', 'phone', 'radio', 'country', 'list', 'identifier', 'identifier_list', 'boolean', 'connection', 'multi_choice'];
 
         foreach (FieldMigrations::all() as $path) {
             $this->assertContains($path['from'], $types);

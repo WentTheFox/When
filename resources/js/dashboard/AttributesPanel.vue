@@ -20,6 +20,7 @@ const TYPE_LABELS: Record<string, string> = {
   textarea: 'Multi-line',
   list: 'List',
   radio: 'Choice',
+  multi_choice: 'Multiple choice',
   country: 'Country',
   language: 'Languages (not E2EE)',
   timezone: 'Time zones (not E2EE)',
@@ -206,7 +207,7 @@ function toggleNewForm(): void {
 
 function add(): void {
   if (!newLabel.value.trim()) return;
-  const choices = newType.value === 'radio'
+  const choices = newType.value === 'radio' || newType.value === 'multi_choice'
     ? newChoices.value.split(',').map((c) => c.trim()).filter((c) => c !== '')
     : [];
   emit('add', newLabel.value.trim(), newType.value, choices);
@@ -234,7 +235,7 @@ function add(): void {
             <BFormGroup label="Type" label-class="small" class="mb-2">
               <SearchableSelect v-model="newType" :options="typeOptions" aria-label="Type" />
             </BFormGroup>
-            <BFormGroup v-if="newType === 'radio'" label="Choices" label-class="small" description="Comma-separated." class="mb-2">
+            <BFormGroup v-if="newType === 'radio' || newType === 'multi_choice'" label="Choices" label-class="small" description="Comma-separated." class="mb-2">
               <BFormInput v-model="newChoices" type="text" size="sm" @keyup.enter="add" />
             </BFormGroup>
             <p v-if="newType === 'language' || newType === 'timezone'" class="small text-muted mb-2">
@@ -290,7 +291,7 @@ function add(): void {
             />
           </BFormGroup>
           <BFormGroup
-            v-if="selected.type === 'radio'"
+            v-if="selected.type === 'radio' || selected.type === 'multi_choice'"
             label="Choices"
             description="You can add choices and reorder them. Saved choices can't be renamed or removed, since connections may already use them."
             class="mb-3"

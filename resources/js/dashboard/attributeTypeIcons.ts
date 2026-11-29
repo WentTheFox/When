@@ -28,6 +28,7 @@ export const ATTRIBUTE_TYPE_ICONS: Record<string, LucideIcon> = {
   textarea: AlignLeftIcon,
   list: ListIcon,
   radio: CircleDotIcon,
+  multi_choice: ListChecksIcon,
   country: GlobeIcon,
   language: LanguagesIcon,
   timezone: ClockIcon,

@@ -83,6 +83,8 @@ export function allowedOps(type: string, syncable = false): RuleOp[] {
 function baseOps(type: string): RuleOp[] {
   if (type === 'boolean') return ['isTrue', 'isFalse', 'nonEmpty', 'empty'];
   if (type === 'radio') return ['choiceIn', 'nonEmpty', 'empty'];
+  // Several picks: matches when any pick is one of the chosen choices.
+  if (type === 'multi_choice') return ['choiceIn', 'nonEmpty', 'empty', 'count'];
   if (type === 'date') return ['dateAnnual', 'nonEmpty', 'empty'];
   if (type === 'country') return ['countryIn', 'nonEmpty', 'empty'];
   if (type === 'number') return ['range', 'nonEmpty', 'empty'];
@@ -222,7 +224,7 @@ export function conditionMatches(condition: RuleCondition, type: string, value: 
     case 'isFalse':
       return trimmed === 'false';
     case 'choiceIn':
-      return trimmed !== '' && Array.isArray(condition.choices) && condition.choices.includes(value);
+      return trimmed !== '' && Array.isArray(condition.choices) && (condition.choices.includes(value) || value.split('\n').some((pick) => condition.choices.includes(pick.trim())));
     case 'dateAnnual': {
       const order = compareToToday(value, now);
       if (order === null) return false;
