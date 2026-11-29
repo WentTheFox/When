@@ -69,13 +69,8 @@ class VrcxController extends Controller
 
         $discordFieldId = array_key_exists('discord_user_id_definition_id', $data) ? $data['discord_user_id_definition_id'] : $user->discord_user_id_definition_id;
 
-        if ($discordFieldId !== null && $discordFieldId === $fieldId) {
-            throw ValidationException::withMessages([
-                array_key_exists('vrchat_user_id_definition_id', $data) && ! array_key_exists('discord_user_id_definition_id', $data)
-                    ? 'vrchat_user_id_definition_id'
-                    : 'discord_user_id_definition_id' => 'The VRChat and Discord user ID fields must be different fields: one field holds one kind of ID.',
-            ]);
-        }
+        // One field holds one kind of id: not the same as the other, nor as the Telegram or Steam one.
+        FieldFeatures::assertDistinctIdFields($user, array_intersect_key($data, array_flip(['vrchat_user_id_definition_id', 'discord_user_id_definition_id'])));
 
         if ($autoCreate && $fieldId === null) {
             throw ValidationException::withMessages(['vrcx_auto_create_friends' => 'Choose the VRChat user ID field first: it is where each new connection stores its friend\'s ID.']);

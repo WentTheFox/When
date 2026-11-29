@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Registry of site features that are bound to one of the owner's custom
@@ -87,6 +88,13 @@ final class FieldFeatures
             'user_column' => 'id',
             'label' => 'Telegram user ID',
         ],
+        'steam_user_id' => [
+            'table' => 'users',
+            'column' => 'steam_user_id_definition_id',
+            'types' => ['identifier', 'identifier_list'],
+            'user_column' => 'id',
+            'label' => 'Steam user ID',
+        ],
         // Several fields may feed the widget, so these are rows of a pivot table, not one column on users.
         'network_graph' => [
             'table' => 'connection_graph_fields',
@@ -119,6 +127,55 @@ final class FieldFeatures
         }
 
         return $map;
+    }
+
+    /**
+     * The fields that hold an account id from a synced service: one field holds one kind of id, so no two of these
+     * columns may point at the same field. column on users => the name shown in the error.
+     */
+    public const ID_FIELD_COLUMNS = [
+        'vrchat_user_id_definition_id' => 'VRChat',
+        'discord_user_id_definition_id' => 'Discord',
+        'telegram_user_id_definition_id' => 'Telegram',
+        'steam_user_id_definition_id' => 'Steam',
+    ];
+
+    /**
+     * Refuses a save that would make two of the account-id fields (ID_FIELD_COLUMNS) the same field. `$changes` is
+     * what the request sets (column => field id or null); everything else is read from the user, so the check sees the
+     * result of the save. A conflict that does not involve a column being changed is left alone: it was already there
+     * and must not block an unrelated save.
+     *
+     * @param  array<string, string|null>  $changes
+     *
+     * @throws ValidationException keyed by the first changed column in the conflict
+     */
+    public static function assertDistinctIdFields(User $user, array $changes): void
+    {
+        $effective = [];
+
+        foreach (array_keys(self::ID_FIELD_COLUMNS) as $column) {
+            $effective[$column] = array_key_exists($column, $changes) ? $changes[$column] : $user->{$column};
+        }
+
+        foreach (array_keys(self::ID_FIELD_COLUMNS) as $column) {
+            $id = $effective[$column];
+
+            if ($id === null || ! array_key_exists($column, $changes)) {
+                continue;
+            }
+
+            $sharing = array_keys(array_filter($effective, fn ($other) => $other === $id));
+
+            if (count($sharing) > 1) {
+                $names = array_map(fn (string $c) => self::ID_FIELD_COLUMNS[$c], $sharing);
+                $last = array_pop($names);
+
+                throw ValidationException::withMessages([
+                    $column => 'The '.implode(', ', $names).' and '.$last.' user ID fields must be different fields: one field holds one kind of ID.',
+                ]);
+            }
+        }
     }
 
     /** @return list<string> Empty when nothing depends on the field, i.e. it may be deleted. */

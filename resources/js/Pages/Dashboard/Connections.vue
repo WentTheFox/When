@@ -34,6 +34,8 @@ import SourcesPanel from '../../dashboard/SourcesPanel.vue';
 import { discordMark, type MarkState, type ShareLinkMark, shareLinkMark, vrchatMark } from '../../dashboard/connectionMarks';
 import PendingDiscordFriendsPanel from '../../dashboard/PendingDiscordFriendsPanel.vue';
 import PendingTelegramContactsPanel from '../../dashboard/PendingTelegramContactsPanel.vue';
+import PendingSteamFriendsPanel from '../../dashboard/PendingSteamFriendsPanel.vue';
+import { emptySteamSummary, type PendingSteamFriend, type SteamProfile, type SteamSummary, steamFriendName } from '../../dashboard/steam';
 import { emptyTelegramSummary, type PendingTelegramContact, type TelegramProfile, type TelegramSummary, telegramContactName } from '../../dashboard/telegram';
 import PendingFriendsPanel from '../../dashboard/PendingFriendsPanel.vue';
 import VrchatNotesPanel, { type NoteImportItem } from '../../dashboard/VrchatNotesPanel.vue';
@@ -103,6 +105,8 @@ const props = defineProps<{
   discord?: DiscordSummary;
   /** The Telegram connection and its contact count (§0.2 tier, not E2EE). Absent on a server without Telegram. */
   telegram?: TelegramSummary;
+  /** The Steam connection and its friend count (§0.2 tier, not E2EE). */
+  steam?: SteamSummary;
   /** The multi-line custom field that holds the notes (they used to be built in); null until there is one. */
   notesFieldId?: string | null;
   /** The identifier-list or multi-line field holding each connection's other names; the search matches on it too. */
@@ -115,6 +119,7 @@ const connections = ref<ConnectionRow[]>(props.connections);
 const vrchat = ref<VrchatSummary>(props.vrchat);
 const discord = ref<DiscordSummary>(props.discord ?? emptyDiscordSummary);
 const telegram = ref<TelegramSummary>(props.telegram ?? emptyTelegramSummary);
+const steam = ref<SteamSummary>(props.steam ?? emptySteamSummary);
 /**
  * The lists below are populated from the server's data right away, with every
  * name still as ciphertext (`label` undefined) — they show the raw blobs under
@@ -142,6 +147,7 @@ const syncProviders = computed<Record<string, string>>(() => {
   add(vrchat.value.field?.id, 'VRChat');
   add(vrchat.value.discord_field_id, 'Discord');
   add(telegram.value.field?.id, 'Telegram');
+  add(steam.value.field?.id, 'Steam');
 
   return Object.fromEntries(Object.entries(providers).map(([id, labels]) => [id, labels.join(' / ')]));
 });
@@ -155,6 +161,7 @@ const syncStates = computed<Record<string, Record<string, boolean>>>(() => {
     mark(vrchat.value.field?.id, vrchatState(connection) === 'active');
     mark(vrchat.value.discord_field_id, discordState(connection) === 'active');
     mark(telegram.value.field?.id, (telegram.value.profiles[connection.id] ?? []).some((p) => p.known));
+    mark(steam.value.field?.id, (steam.value.profiles[connection.id] ?? []).some((p) => p.known));
     if (Object.keys(perField).length > 0) states[connection.id] = perField;
   }
 
@@ -398,6 +405,7 @@ function avatarOf(connection: ConnectionRow): string | null {
     discord: discord.value.profiles[connection.id],
     vrchat: vrchat.value.profiles[connection.id],
     telegram: telegram.value.profiles[connection.id],
+    steam: steam.value.profiles[connection.id],
   });
 }
 
@@ -450,6 +458,7 @@ const mapProfiles = computed<Record<string, LinkedProfiles>>(() =>
     discord: discord.value.profiles[c.id],
     vrchat: vrchat.value.profiles[c.id],
     telegram: telegram.value.profiles[c.id],
+    steam: steam.value.profiles[c.id],
   }])),
 );
 /** Changes when anything the graph is built from does (connections, their values and sources), so the map reloads it. */
@@ -513,6 +522,11 @@ function onDiscordSynced(connectionId: string, profiles: DiscordProfile[]): void
 /** A save also reports the Telegram contacts on the connection: show them at once. */
 function onTelegramProfiles(connectionId: string, profiles: TelegramProfile[]): void {
   telegram.value = { ...telegram.value, profiles: { ...telegram.value.profiles, [connectionId]: profiles } };
+}
+
+/** A save also reports the Steam friends on the connection: show them at once. */
+function onSteamProfiles(connectionId: string, profiles: SteamProfile[]): void {
+  steam.value = { ...steam.value, profiles: { ...steam.value.profiles, [connectionId]: profiles } };
 }
 
 /** The mark for a connection's Discord ID: from the chosen custom field, or reported by VRCX. */
@@ -1007,7 +1021,7 @@ async function loadPendingFriends(): Promise<void> {
 /** Matching needs every connection's name, so it only runs once the vault is open. */
 async function prepareFriendMatching(): Promise<void> {
   friendsReady.value = false;
-  if (!vaultUnlocked.value || (pendingFriends.value.length === 0 && pendingDiscord.value.length === 0 && pendingTelegram.value.length === 0)) return;
+  if (!vaultUnlocked.value || (pendingFriends.value.length === 0 && pendingDiscord.value.length === 0 && pendingTelegram.value.length === 0 && pendingSteam.value.length === 0)) return;
 
   friendCandidates.value = await matchCandidates();
   friendsReady.value = true;
@@ -1417,6 +1431,132 @@ async function applyTelegramDecisions(decisions: FriendDecision[]): Promise<void
   }
 }
 
+/** Steam friends waiting for the owner (persisted on the server, listed again after every refresh until acted on). */
+const pendingSteam = ref<PendingSteamFriend[]>([]);
+const steamBusy = ref(false);
+
+/** The list is only worth fetching once Steam is logged in and there is a field to put the IDs in. */
+const steamEnabled = computed(() => steam.value.configured && steam.value.field !== null);
+
+async function loadPendingSteam(): Promise<void> {
+  if (!steamEnabled.value) {
+    pendingSteam.value = [];
+    return;
+  }
+
+  try {
+    const { data } = await axios.get<{ friends: PendingSteamFriend[] }>('/dashboard/steam/friends');
+    pendingSteam.value = data.friends;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
+/** Would adding this Steam id to that connection need the single identifier turned into a list? */
+function steamNeedsConversion(connectionId: string, steamId: string): boolean {
+  const field = steam.value.field;
+  if (!field || field.type !== 'identifier') return false;
+
+  const value = connections.value.find((c) => c.id === connectionId)?.attribute_values.find((v) => v.attribute_definition_id === field.id);
+
+  return holdsOtherId(value?.identifier_value, steamId);
+}
+
+/**
+ * Carries out the owner's choices for pending Steam friends: a new connection (named after them),
+ * the contact's ID added to an existing one, or a dismissal. Same rules as the Discord list: a
+ * single-identifier field that already holds a different ID is turned into a list after confirming,
+ * and a contact whose request fails stays pending.
+ */
+async function applySteamDecisions(decisions: FriendDecision[]): Promise<void> {
+  if (!dataReady.value) return;
+  let field = steam.value.field;
+  if (steamBusy.value || !field || decisions.length === 0) return;
+
+  const contacts = new Map(pendingSteam.value.map((f) => [f.id, f]));
+  const chosen = decisions.filter((d) => contacts.has(d.friendId));
+
+  steamBusy.value = true;
+  let created = 0;
+  let linked = 0;
+  let dismissed = 0;
+  let failed = 0;
+  const done: string[] = [];
+  const skipped: string[] = [];
+
+  try {
+    // Two ways to need a list: a chosen connection already holds a different ID, or this batch puts two different IDs on the same one.
+    const conflicts = chosen.some((d) => d.choice !== 'new' && d.choice !== 'skip' && steamNeedsConversion(d.choice, contacts.get(d.friendId)!.steam_user_id))
+      || (field.type === 'identifier' && batchNeedsList(chosen.map((d) => ({ choice: d.choice, externalId: contacts.get(d.friendId)!.steam_user_id }))));
+
+    if (conflicts) {
+      const confirmed = await requestConfirm({
+        title: 'Turn the Steam ID field into a list?',
+        message: 'At least one connection you chose already has, or is about to get, a different Steam ID, and the field holds only one. It becomes an identifier list first (every connection keeps its ID as a one-entry list). This cannot be undone.',
+        confirmText: 'Convert and continue',
+        variant: 'primary',
+      });
+      if (!confirmed) return;
+
+      await migrateDefinition(field.id, 'identifier_list');
+
+      if (definitionItems.value.find((d) => d.id === field!.id)?.type !== 'identifier_list') {
+        friendNotice.value = definitionError.value ?? 'The Steam ID field could not be turned into a list, so nothing was changed.';
+        return;
+      }
+
+      field = { ...field, type: 'identifier_list' };
+      steam.value = { ...steam.value, field };
+    }
+
+    for (const decision of chosen) {
+      const contact = contacts.get(decision.friendId)!;
+
+      try {
+        if (decision.choice === 'skip') {
+          skipped.push(contact.id);
+          dismissed++;
+        } else if (decision.choice === 'new') {
+          await createFriendConnection(steamFriendName(contact), contact.steam_user_id, field, null);
+          done.push(contact.id);
+          created++;
+        } else {
+          const connection = connections.value.find((c) => c.id === decision.choice);
+
+          if (connection && (await linkFriend(connection, contact.steam_user_id, field)) === 'linked') {
+            done.push(contact.id);
+            linked++;
+          } else {
+            failed++;
+          }
+        }
+      } catch (error) {
+        console.error(error);
+        failed++;
+      }
+    }
+
+    if (done.length || skipped.length) {
+      await axios.post('/dashboard/steam/friends/complete', { ids: done, skipped });
+    }
+  } catch (error) {
+    console.error(error);
+  } finally {
+    steamBusy.value = false;
+  }
+
+  showFriendNotice(created, linked, dismissed, failed, 'Steam friends');
+
+  const handled = new Set([...done, ...skipped]);
+  pendingSteam.value = pendingSteam.value.filter((f) => !handled.has(f.id));
+
+  try {
+    steam.value = (await axios.get<SteamSummary>('/dashboard/steam')).data;
+  } catch (error) {
+    console.error(error);
+  }
+}
+
 /** Connections whose linked VRChat accounts have a note waiting to be carried over (see VrchatNotesPanel). */
 const noteImports = computed<NoteImportItem[]>(() =>
   connections.value.flatMap((connection) => {
@@ -1646,7 +1786,7 @@ async function importVrchatNotes(): Promise<void> {
 
 watch(vaultUnlocked, prepareFriendMatching);
 onMounted(async () => {
-  await Promise.all([loadPendingFriends(), loadPendingDiscord(), loadPendingTelegram()]);
+  await Promise.all([loadPendingFriends(), loadPendingDiscord(), loadPendingTelegram(), loadPendingSteam()]);
   await prepareFriendMatching();
 });
 
@@ -1655,6 +1795,7 @@ function applyVrchatProfiles(row: ConnectionRow): void {
   // The same save also reports the Discord accounts on it (placeholders, or looked up when the server can).
   if (row.discord_profiles) onDiscordSynced(row.id, row.discord_profiles);
   if (row.telegram_profiles) onTelegramProfiles(row.id, row.telegram_profiles);
+  if (row.steam_profiles) onSteamProfiles(row.id, row.steam_profiles);
   if (!row.vrchat_profiles) return;
 
   vrchat.value = { ...vrchat.value, profiles: { ...vrchat.value.profiles, [row.id]: row.vrchat_profiles } };
@@ -2290,6 +2431,17 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
     :busy="telegramBusy"
     @apply="applyTelegramDecisions"
   />
+  <PendingSteamFriendsPanel
+    v-if="steamEnabled && pendingSteam.length"
+    :friends="pendingSteam"
+    :candidates="friendCandidates"
+    :ready="friendsReady && dataReady"
+    :unlocked="vaultUnlocked"
+    :single-field="steam.field?.type === 'identifier'"
+    :needs-conversion="steamNeedsConversion"
+    :busy="steamBusy"
+    @apply="applySteamDecisions"
+  />
   <BCard id="connections-workspace" class="mb-4">
     <BTabs v-model="pageTab" pills no-fade content-class="pt-3">
       <BTab :id="PAGE_TABS.connections">
@@ -2405,6 +2557,10 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                 :telegram-synced-at="telegram.synced_at"
                 :telegram-can-sync="telegramEnabled"
                 @telegram-synced="telegram = $event"
+                :steam-profiles="steam.profiles[selectedConnection.id]"
+                :steam-synced-at="steam.synced_at"
+                :steam-can-sync="steamEnabled"
+                @steam-synced="steam = $event"
                 @discord-synced="onDiscordSynced"
                 @vrchat-synced="vrchat = $event"
                 @updated="onConnectionUpdated"

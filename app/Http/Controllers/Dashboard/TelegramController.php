@@ -12,7 +12,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 /**
  * The Telegram connection (optional: only when the operator set up the sidecar): a three-step login (phone, the
@@ -83,9 +82,7 @@ class TelegramController extends Controller
         $fieldId = $data['telegram_user_id_definition_id'];
 
         // One field holds one kind of id.
-        if ($fieldId !== null && in_array($fieldId, [$user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id], true)) {
-            throw ValidationException::withMessages(['telegram_user_id_definition_id' => 'The Telegram user ID field must be a different field from the VRChat and Discord ones: one field holds one kind of ID.']);
-        }
+        FieldFeatures::assertDistinctIdFields($user, ['telegram_user_id_definition_id' => $fieldId]);
 
         $user->telegram_user_id_definition_id = $fieldId;
         $user->save();

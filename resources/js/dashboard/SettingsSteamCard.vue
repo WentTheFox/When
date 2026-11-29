@@ -1,0 +1,198 @@
+<script setup lang="ts">
+/**
+ * Settings.vue's "Steam" card — the owner supplies their own Steam Web API key and profile so their friends can be listed on
+ * the Connections page and linked to connections, and picks which custom field holds a connection's Steam user id(s):
+ * an identifier or identifier list.
+ *
+ * Steam has no OAuth for this, and a key belongs to one Steam account, so each owner brings their own
+ * (steamcommunity.com/dev/apikey). §0.2 tier (server-readable, APP_KEY-encrypted at rest): the server keeps the key and
+ * fetches the friends list itself, in the background too. The key is sent once, to be checked and stored, and is never
+ * sent back to the browser. Field labels are §0.1 E2EE, hence the vault gate.
+ */
+import { router, useForm } from '@inertiajs/vue3';
+import axios from 'axios';
+import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
+import { computed, ref, watch } from 'vue';
+import { decryptString } from '../crypto';
+import { rawPreview } from './rawCiphertext';
+import { useVault } from './useVault';
+import VaultGate from './VaultGate.vue';
+
+type Definition = { id: string; label_ciphertext: string; type: string };
+
+const props = defineProps<{
+  definitions: Definition[];
+  steam: {
+    connected: boolean;
+    account_name: string | null;
+    steam_id: string | null;
+    synced_at: string | null;
+    user_id_definition_id: string | null;
+  };
+}>();
+
+const { vaultUnlocked, getRecordKey } = useVault();
+
+const labels = ref<Record<string, string>>({});
+watch(vaultUnlocked, async (unlocked) => {
+  if (!unlocked) return;
+  for (const definition of props.definitions) {
+    try {
+      labels.value[definition.id] = await decryptString(await getRecordKey(definition.id), definition.label_ciphertext);
+    } catch (error) {
+      console.error(error);
+      labels.value[definition.id] = '(could not decrypt)';
+    }
+  }
+}, { immediate: true });
+
+const fieldOptions = computed(() => [
+  { value: '', text: '(none — no friends are pulled)' },
+  ...props.definitions.map((d) => ({
+    value: d.id,
+    text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type === 'identifier_list' ? 'list' : 'single'})`,
+  })),
+]);
+
+const form = useForm({ steam_user_id_definition_id: props.steam.user_id_definition_id ?? '' });
+
+function saveField(): void {
+  form.transform((data) => ({ steam_user_id_definition_id: data.steam_user_id_definition_id || null })).put('/settings/steam', {
+    preserveScroll: true,
+    onSuccess: () => form.defaults(),
+  });
+}
+
+const apiKey = ref('');
+const profile = ref('');
+const busy = ref(false);
+const message = ref<{ ok: boolean; text: string } | null>(null);
+
+function errorText(error: unknown, fallback: string): string {
+  if (!axios.isAxiosError(error)) return fallback;
+
+  const data = error.response?.data;
+  return data?.message ?? (data?.errors ? (Object.values(data.errors).flat()[0] as string) : fallback);
+}
+
+async function connect(): Promise<void> {
+  busy.value = true;
+  message.value = null;
+
+  try {
+    await axios.post('/settings/steam', { api_key: apiKey.value.trim(), profile: profile.value.trim() });
+    // The key is not kept in the page a moment longer than needed.
+    apiKey.value = '';
+    profile.value = '';
+    router.reload({ only: ['steam'] });
+  } catch (error) {
+    message.value = { ok: false, text: errorText(error, 'Could not connect to Steam.') };
+  } finally {
+    busy.value = false;
+  }
+}
+
+function disconnect(): void {
+  router.delete('/settings/steam', { preserveScroll: true });
+}
+
+const syncing = ref(false);
+const syncResult = ref<{ ok: boolean; text: string } | null>(null);
+
+async function syncNow(): Promise<void> {
+  syncing.value = true;
+  syncResult.value = null;
+
+  try {
+    const { data } = await axios.post('/settings/steam/sync');
+    syncResult.value = {
+      ok: true,
+      text: data.ran
+        ? `Synced. ${data.pending_friends} friend${data.pending_friends === 1 ? '' : 's'} waiting on the Connections page.`
+        : 'A sync is already running.',
+    };
+    router.reload({ only: ['steam'] });
+  } catch (error) {
+    syncResult.value = { ok: false, text: errorText(error, 'Sync failed.') };
+
+    // Steam rejected the key and the server forgot it: the card must ask for a new one.
+    if (axios.isAxiosError(error) && error.response?.data?.reauth) router.reload({ only: ['steam'] });
+  } finally {
+    syncing.value = false;
+  }
+}
+
+const hasField = computed(() => props.steam.user_id_definition_id !== null);
+const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.synced_at).toLocaleString() : null));
+</script>
+
+<template>
+  <section id="steam">
+    <h2 class="h5 mb-3">Steam</h2>
+    <p class="small text-muted">
+      List your Steam <strong>friends</strong> on the Connections page. Each one comes with a suggestion, found by matching their persona
+      name against your connections, and you decide: create a connection, add their Steam ID to one you already have, or dismiss them.
+      Friends who are already on a connection (by Steam ID) are skipped. What comes along: persona name, avatar and the date you became friends.
+    </p>
+    <p class="small text-muted">
+      Once a friend is on a connection, their <strong>persona name</strong> is also added to that connection's highlight tokens (when
+      you've chosen a highlight tokens field under Share links). After a rename the new name is added next to the old one, and nothing is ever removed.
+    </p>
+    <p class="small text-muted">
+      In the background, opening Connections only picks up <strong>new</strong> friends we are not tracking yet; it never refreshes anyone's
+      name or avatar. To refresh those, press <strong>Sync now</strong> here. Someone who unfriends you stays in the list: nothing is ever deleted.
+    </p>
+    <div class="alert alert-warning small" role="note">
+      <strong>You bring your own Steam Web API key.</strong> Steam has no "read my friends" permission for apps, so the server uses a key from
+      <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">steamcommunity.com/dev/apikey</a> to read your
+      friends list. A key cannot log in as you or change anything on your account; it only reads what Steam shows publicly. Your
+      <strong>friends list must be public</strong> (Steam → Privacy Settings → Friends List: Public), or Steam refuses to share it. The server keeps the key
+      encrypted at rest with the app key, so anyone who could run the server could use it, and it is <strong>not</strong> end-to-end encrypted.
+      The key is sent once, to check and store it, and is never shown again. You can disconnect at any time, and revoke the key on Steam's page.
+      Your connections' names stay end-to-end encrypted, so your browser does the matching and creating.
+    </div>
+
+    <VaultGate compact>
+      <form id="steam-user-id" class="mb-3" @submit.prevent="saveField">
+        <p v-if="!definitions.length" class="small mb-0">
+          No identifier or identifier list fields yet — add one under Connections → Custom attributes to hold Steam user IDs.
+        </p>
+        <template v-else>
+          <BFormGroup
+            label="Steam user ID field"
+            description="Where a connection's Steam user ID (SteamID64) is kept. It has to be a different field from the VRChat, Discord and Telegram ones."
+            style="max-width: 28rem;"
+          >
+            <BFormSelect v-model="form.steam_user_id_definition_id" :options="fieldOptions" size="sm" />
+            <div v-if="form.errors.steam_user_id_definition_id" class="text-danger small">{{ form.errors.steam_user_id_definition_id }}</div>
+          </BFormGroup>
+          <BButton type="submit" size="sm" variant="primary" class="mt-2" :disabled="form.processing || !form.isDirty">Save field</BButton>
+        </template>
+      </form>
+
+      <div v-if="steam.connected" class="d-flex flex-wrap gap-2 align-items-center">
+        <span class="small">Reading the friends of <strong>{{ steam.account_name ?? steam.steam_id }}</strong>.</span>
+        <BButton size="sm" variant="outline-secondary" :disabled="syncing || !hasField || form.isDirty" :title="!hasField ? 'Choose and save the Steam user ID field first' : form.isDirty ? 'Save the field first' : undefined" @click="syncNow">
+          {{ syncing ? 'Syncing…' : 'Sync now' }}
+        </BButton>
+        <BButton size="sm" variant="outline-danger" @click="disconnect">Disconnect</BButton>
+        <span v-if="syncedAt" class="small text-muted">Last synced {{ syncedAt }}</span>
+      </div>
+
+      <form v-else class="d-flex flex-column gap-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="connect">
+        <BFormGroup label="Steam Web API key" label-for="steam-api-key" description="32 letters and digits, from steamcommunity.com/dev/apikey.">
+          <BFormInput id="steam-api-key" v-model="apiKey" type="password" size="sm" autocomplete="off" spellcheck="false" required />
+        </BFormGroup>
+        <BFormGroup label="Your Steam profile" label-for="steam-profile" description="Your SteamID64, your steamcommunity.com profile URL, or your custom profile name.">
+          <BFormInput id="steam-profile" v-model="profile" size="sm" autocomplete="off" spellcheck="false" placeholder="https://steamcommunity.com/id/yourname" required />
+        </BFormGroup>
+        <div>
+          <BButton type="submit" size="sm" variant="primary" :disabled="busy">{{ busy ? 'Checking…' : 'Connect' }}</BButton>
+        </div>
+      </form>
+
+      <div v-if="message" class="small mt-2" :class="message.ok ? 'text-muted' : 'text-danger'" role="status">{{ message.text }}</div>
+      <div v-if="syncResult" class="small mt-2" :class="syncResult.ok ? 'text-success' : 'text-danger'" role="status">{{ syncResult.text }}</div>
+    </VaultGate>
+  </section>
+</template>

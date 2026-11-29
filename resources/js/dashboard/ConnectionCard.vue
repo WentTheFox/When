@@ -30,7 +30,9 @@ import { listEntries, listText, paddedListText } from './encryptedList';
 import { invalidLinkLines, isValidWebUrl, parseWebUrl, validLinks } from './urlField';
 import ConnectionVrchat from './ConnectionVrchat.vue';
 import type { DiscordProfile } from './discord';
+import ConnectionSteam from './ConnectionSteam.vue';
 import ConnectionTelegram from './ConnectionTelegram.vue';
+import type { SteamProfile, SteamSummary } from './steam';
 import type { TelegramProfile, TelegramSummary } from './telegram';
 import type { VrchatProfile, VrchatSummary } from './vrchat';
 import { requestConfirm } from './confirmModal';
@@ -72,6 +74,8 @@ export interface ConnectionRow {
   discord_profiles?: DiscordProfile[];
   /** The Telegram contacts on it as of this save (§0.2 tier). */
   telegram_profiles?: TelegramProfile[];
+  /** The Steam friends on it as of this save (§0.2 tier). */
+  steam_profiles?: SteamProfile[];
 }
 
 /** One other connection's side of a relationship field, as this save rewrote it (null = the value is gone). */
@@ -111,6 +115,11 @@ const props = defineProps<{
   telegramSyncedAt?: string | null;
   /** Logged in to Telegram with an ID field chosen: the Telegram card offers a Sync button. */
   telegramCanSync?: boolean;
+  /** Linked Steam friends with their avatar and name (§0.2 tier, not E2EE). */
+  steamProfiles?: SteamProfile[];
+  steamSyncedAt?: string | null;
+  /** Connected to Steam with an ID field chosen: the Steam card offers a Sync button. */
+  steamCanSync?: boolean;
 }>();
 const emit = defineEmits<{
   updated: [ConnectionRow];
@@ -128,6 +137,8 @@ const emit = defineEmits<{
   discordSynced: [string, DiscordProfile[]];
   /** The Telegram card ran a sync: the whole new summary. */
   telegramSynced: [TelegramSummary];
+  /** The Steam card ran a sync: the whole new summary. */
+  steamSynced: [SteamSummary];
 }>();
 
 const { getRecordKey, vaultUnlocked } = useVault();
@@ -264,7 +275,7 @@ async function revealField(id: string): Promise<void> {
 
 /** Linked accounts with a name that can stand for this connection (keys match ConnectionIdentity). */
 const linkedIdentities = computed(() =>
-  identityOptions({ discord: props.discordProfiles, vrchat: props.vrchatProfiles, telegram: props.telegramProfiles }),
+  identityOptions({ discord: props.discordProfiles, vrchat: props.vrchatProfiles, telegram: props.telegramProfiles, steam: props.steamProfiles }),
 );
 const identityChoices = computed(() => [
   { value: '', text: 'Automatic (first linked account)' },
@@ -779,6 +790,14 @@ async function remove(): Promise<void> {
         :synced-at="telegramSyncedAt ?? null"
         :can-sync="telegramCanSync ?? false"
         @synced="emit('telegramSynced', $event)"
+      />
+    </BFormGroup>
+    <BFormGroup v-if="steamProfiles?.length" label="Steam" class="mb-3">
+      <ConnectionSteam
+        :profiles="steamProfiles"
+        :synced-at="steamSyncedAt ?? null"
+        :can-sync="steamCanSync ?? false"
+        @synced="emit('steamSynced', $event)"
       />
     </BFormGroup>
     <!-- Everything above is built in; the fields below are the owner's own, so they get their own heading. -->

@@ -158,6 +158,15 @@ const page = usePage();
     Discord, only your browser creates a connection or adds a Telegram user ID to one, when you choose, so connection names stay end-to-end
     encrypted. Disconnecting logs the session out at Telegram and forgets it, and you can also end it any time from Telegram's own Devices list.
   </p>
+  <p class="mb-4">
+    Steam friends work with <strong>your own Steam Web API key</strong>, which you create at Steam and paste into Settings. A key cannot log in as you
+    or change anything on your account; it only reads what Steam shows publicly, and only if your friends list is public. The server stores the key
+    encrypted at rest with the same server-held key and uses it only to read your friends list: when you press "Sync now" and, in the background, for
+    new friends only. That is not end-to-end encrypted, and anyone who could run the server could use the key while it exists. It is sent once, to be
+    checked and stored, is never shown again, and is never included in your data export; revoking it at Steam stops it working at once. The friends the
+    server has seen (SteamIDs, persona names, avatar links and the date you became friends) are stored encrypted at rest too. As with the others, only
+    your browser creates a connection or adds a Steam ID to one, when you choose, so connection names stay end-to-end encrypted. Disconnecting forgets the key.
+  </p>
 
   <h2 class="h5">Account security</h2>
   <p class="mb-2">

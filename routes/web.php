@@ -20,6 +20,7 @@ use App\Http\Controllers\Dashboard\ListOrderController;
 use App\Http\Controllers\Dashboard\PasskeyController;
 use App\Http\Controllers\Dashboard\SettingsController;
 use App\Http\Controllers\Dashboard\SleepExceptionController;
+use App\Http\Controllers\Dashboard\SteamController;
 use App\Http\Controllers\Dashboard\TelegramController;
 use App\Http\Controllers\Dashboard\VaultController;
 use App\Http\Controllers\Dashboard\VrcxController;
@@ -248,6 +249,17 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard/telegram', [TelegramController::class, 'summary'])->name('dashboard.telegram');
     Route::get('/dashboard/telegram/friends', [TelegramController::class, 'pendingFriends'])->name('dashboard.telegram.friends');
     Route::post('/dashboard/telegram/friends/complete', [TelegramController::class, 'completeFriends'])->name('dashboard.telegram.friends.complete');
+
+    // Steam: the owner's own Web API key and profile, manual sync, and the friends waiting to be linked.
+    Route::post('/settings/steam', [SteamController::class, 'connect'])
+        ->middleware('throttle:10,10')->name('settings.steam.connect');
+    Route::put('/settings/steam', [SteamController::class, 'updateField'])->name('settings.steam.update');
+    Route::delete('/settings/steam', [SteamController::class, 'destroy'])->name('settings.steam.destroy');
+    Route::post('/settings/steam/sync', [SteamController::class, 'syncNow'])
+        ->middleware('throttle:6,1')->name('settings.steam.sync');
+    Route::get('/dashboard/steam', [SteamController::class, 'summary'])->name('dashboard.steam');
+    Route::get('/dashboard/steam/friends', [SteamController::class, 'pendingFriends'])->name('dashboard.steam.friends');
+    Route::post('/dashboard/steam/friends/complete', [SteamController::class, 'completeFriends'])->name('dashboard.steam.friends.complete');
 
     Route::post('/settings/sleep-exceptions', [SleepExceptionController::class, 'store'])
         ->name('sleep-exceptions.store');

@@ -1,0 +1,350 @@
+<?php
+
+namespace App\Services\Steam;
+
+use App\Jobs\SyncSteamFriends;
+use App\Models\ConnectionAttributeValue;
+use App\Models\SteamFriend;
+use App\Models\User;
+use App\Services\Calendar\HighlightWordsResolver;
+use App\Support\SteamUserId;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
+
+/**
+ * Pulls the owner's Steam friends list and remembers it (§0.2 tier) so friends without a connection can be linked
+ * or turned into one. The browser does that part: it alone can read and encrypt connection names. Steam has no
+ * login for this: every owner supplies their own Web API key (steamcommunity.com/dev/apikey), kept APP_KEY-encrypted
+ * and decrypted only inside a call to Steam. The friends list must be public, which Steam enforces.
+ *
+ * Same two ways in as Discord and Telegram: the owner's "Sync now" (full: also refreshes names and avatars of
+ * everyone already tracked), and a background sync queued by request traffic (see maybeQueue) that only adds people
+ * not tracked at all yet. Every friend is remembered, so deleting a connection never turns its friend "new" again,
+ * and a sync never deletes anything, not even someone who has since unfriended the owner.
+ */
+class SteamSyncService
+{
+    /** An automatic sync is queued when the last one is older than this. */
+    public const STALE_AFTER_MINUTES = 30;
+
+    /** After an attempt (success or not), no automatic retry for this long. */
+    private const AUTO_COOLDOWN_MINUTES = 10;
+
+    public function __construct(private readonly SteamClient $client) {}
+
+    public function isConnected(User $user): bool
+    {
+        return $user->steam_api_key !== null && $user->steam_id !== null;
+    }
+
+    public function isConfigured(User $user): bool
+    {
+        return $this->isConnected($user) && $user->steam_user_id_definition_id !== null;
+    }
+
+    /** Queues a background sync (new people only) if this owner's friends list is stale and nobody tried recently. */
+    public function maybeQueue(User $user): void
+    {
+        if (! $this->isConfigured($user)) {
+            return;
+        }
+
+        $stale = $user->steam_synced_at === null || $user->steam_synced_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
+
+        if ($stale && Cache::add("steam-auto-sync:{$user->id}", 1, now()->addMinutes(self::AUTO_COOLDOWN_MINUTES))) {
+            SyncSteamFriends::dispatch($user->id);
+        }
+    }
+
+    /**
+     * Checks the key and the profile against Steam, and only then stores them. `$profile` is a SteamID64, a profile
+     * URL or a vanity name.
+     *
+     * @throws SteamException
+     */
+    public function connect(User $user, string $apiKey, string $profile): void
+    {
+        $parsed = SteamUserId::parseProfile($profile);
+
+        if ($parsed['id'] === null && $parsed['vanity'] === null) {
+            throw new SteamException('Enter your SteamID64, your steamcommunity.com profile URL or your custom profile name.');
+        }
+
+        $id = $parsed['id'] ?? $this->client->resolveVanity($apiKey, (string) $parsed['vanity']);
+
+        if ($id === null) {
+            throw new SteamException('No Steam profile with that custom name.');
+        }
+
+        $me = $this->client->summaries($apiKey, [$id])[$id] ?? null;
+
+        if ($me === null) {
+            throw new SteamException('No Steam profile with that ID.');
+        }
+
+        // Fails with a clear message when the friends list is private, before anything is stored.
+        $this->client->friends($apiKey, $id);
+
+        $user->forceFill([
+            'steam_api_key' => $apiKey,
+            'steam_id' => $id,
+            'steam_account_name' => $me['name'],
+            'steam_synced_at' => null,
+        ])->save();
+    }
+
+    /** Forgets the key. Friends already seen are kept. */
+    public function disconnect(User $user): void
+    {
+        $this->forgetKey($user);
+    }
+
+    /**
+     * @param  bool  $onlyNew  Add people not tracked yet and leave every existing row (names, avatar, status) as it is.
+     * @return bool False when another sync of this owner was already running (nothing was done).
+     *
+     * @throws SteamException
+     */
+    public function sync(User $user, bool $onlyNew = false): bool
+    {
+        if (! $this->isConnected($user)) {
+            throw new SteamException('Connect your Steam account in Settings first.');
+        }
+
+        if ($user->steam_user_id_definition_id === null) {
+            throw new SteamException('Choose the Steam user ID field in Settings first.');
+        }
+
+        $lock = Cache::lock("steam-sync:{$user->id}", 300);
+
+        if (! $lock->get()) {
+            return false;
+        }
+
+        try {
+            try {
+                $this->store($user, (string) $user->steam_api_key, (string) $user->steam_id, $onlyNew);
+            } catch (SteamException $e) {
+                // The key is gone for good: forget it so the owner is asked for a new one, rather than retrying forever.
+                if ($e->keyRejected) {
+                    $this->forgetKey($user);
+                }
+
+                throw $e;
+            }
+
+            if (! $onlyNew) {
+                $this->addNameTokens($user);
+            }
+
+            $user->forceFill(['steam_synced_at' => now()])->save();
+        } finally {
+            $lock->release();
+        }
+
+        return true;
+    }
+
+    /** @throws SteamException */
+    private function store(User $user, string $key, string $steamId, bool $onlyNew): void
+    {
+        $friends = $this->client->friends($key, $steamId);
+        $linked = array_flip($this->linkedIds($user));
+        $known = SteamFriend::where('user_id', $user->id)->get()->keyBy('steam_user_id_hash');
+
+        // A background sync only needs names for people it hasn't seen.
+        $wanted = array_values(array_filter(
+            array_map('strval', array_keys($friends)),
+            fn (string $id) => ! $onlyNew || ! $known->has(SteamUserId::hash($id)),
+        ));
+        $profiles = $this->client->summaries($key, $wanted);
+
+        foreach ($friends as $id => $since) {
+            $id = (string) $id;
+            $hash = SteamUserId::hash($id);
+            $row = $known->get($hash);
+            $isLinked = isset($linked[$id]);
+            $friendSince = $since === null ? null : Carbon::createFromTimestampUTC($since);
+
+            if ($row === null) {
+                SteamFriend::create([
+                    'user_id' => $user->id,
+                    'steam_user_id_hash' => $hash,
+                    'steam_user_id' => $id,
+                    'persona_name' => $profiles[$id]['name'] ?? null,
+                    'avatar_url' => $profiles[$id]['avatar'] ?? null,
+                    'friend_since' => $friendSince,
+                    'status' => $isLinked ? SteamFriend::CREATED : SteamFriend::PENDING,
+                    'synced_at' => now(),
+                ]);
+
+                continue;
+            }
+
+            if ($onlyNew) {
+                continue;
+            }
+
+            // Names change. Missing data from Steam keeps what we had.
+            $row->fill([
+                'persona_name' => $profiles[$id]['name'] ?? $row->persona_name,
+                'avatar_url' => $profiles[$id]['avatar'] ?? $row->avatar_url,
+                'friend_since' => $friendSince ?? $row->friend_since,
+                'synced_at' => now(),
+            ]);
+
+            // Only a pending one can still change status (a connection made by hand in the meantime settles it).
+            if ($row->status === SteamFriend::PENDING && $isLinked) {
+                $row->status = SteamFriend::CREATED;
+            }
+
+            $row->save();
+        }
+    }
+
+    /**
+     * Every Steam id already on one of this owner's connections, in the chosen field.
+     *
+     * @return list<string>
+     */
+    public function linkedIds(User $user): array
+    {
+        return array_values(array_unique(array_merge([], ...array_values($this->idsByConnection($user)))));
+    }
+
+    /**
+     * connection id => the Steam ids on it.
+     *
+     * @return array<string, list<string>>
+     */
+    private function idsByConnection(User $user): array
+    {
+        if ($user->steam_user_id_definition_id === null) {
+            return [];
+        }
+
+        $byConnection = [];
+
+        ConnectionAttributeValue::where('attribute_definition_id', $user->steam_user_id_definition_id)
+            ->whereHas('connection', fn ($q) => $q->where('user_id', $user->id))
+            ->get()
+            ->each(function (ConnectionAttributeValue $row) use (&$byConnection) {
+                foreach ([...($row->identifier_list_value ?? []), $row->identifier_value] as $value) {
+                    $id = SteamUserId::normalize(is_string($value) ? $value : null);
+
+                    if ($id !== null && ! in_array($id, $byConnection[$row->connection_id] ?? [], true)) {
+                        $byConnection[$row->connection_id][] = $id;
+                    }
+                }
+            });
+
+        return $byConnection;
+    }
+
+    /**
+     * Keeps each linked friend's persona name on their connection as a highlight token
+     * (see HighlightWordsResolver::addToken), as Discord and Telegram names are: a rename adds the new name next to
+     * the old one and nothing is ever removed. No-op without a highlight field.
+     */
+    public function addNameTokens(User $user): void
+    {
+        if ($user->highlight_identifier_definition_id === null) {
+            return;
+        }
+
+        $byConnection = $this->idsByConnection($user);
+
+        if ($byConnection === []) {
+            return;
+        }
+
+        $friends = SteamFriend::where('user_id', $user->id)->get()->keyBy('steam_user_id_hash');
+
+        foreach ($byConnection as $connectionId => $ids) {
+            foreach ($ids as $id) {
+                $name = $friends->get(SteamUserId::hash($id))?->persona_name;
+
+                if ($name !== null) {
+                    HighlightWordsResolver::addToken($user, $connectionId, $name);
+                }
+            }
+        }
+    }
+
+    /**
+     * What the connection form shows per connection: every Steam friend on it that the sync has seen.
+     *
+     * @return array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>
+     */
+    private function profiles(User $user): array
+    {
+        $byConnection = $this->idsByConnection($user);
+
+        if ($byConnection === []) {
+            return [];
+        }
+
+        $friends = SteamFriend::where('user_id', $user->id)->get()->keyBy('steam_user_id_hash');
+        $profiles = [];
+
+        foreach ($byConnection as $connectionId => $ids) {
+            foreach ($ids as $id) {
+                $friend = $friends->get(SteamUserId::hash($id));
+
+                $profiles[$connectionId][] = [
+                    'steam_user_id' => $id,
+                    'known' => $friend !== null,
+                    'name' => $friend?->persona_name,
+                    'picture_url' => $friend?->avatar_url,
+                ];
+            }
+        }
+
+        return $profiles;
+    }
+
+    /**
+     * One connection's Steam friends, as profiles() shapes them.
+     *
+     * @return list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>
+     */
+    public function profilesFor(User $user, string $connectionId): array
+    {
+        return $this->profiles($user)[$connectionId] ?? [];
+    }
+
+    /**
+     * What the Connections and Settings pages show. Never the API key.
+     *
+     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
+     */
+    public function summary(User $user): array
+    {
+        $field = $user->steam_user_id_definition_id === null
+            ? null
+            : $user->connectionAttributeDefinitions()->where('id', $user->steam_user_id_definition_id)->first(['id', 'type']);
+
+        return [
+            'connected' => $this->isConnected($user),
+            'configured' => $this->isConfigured($user),
+            'account_name' => $user->steam_account_name,
+            'steam_id' => $user->steam_id,
+            'synced_at' => $user->steam_synced_at instanceof Carbon ? $user->steam_synced_at->toIso8601String() : null,
+            'pending_friends' => $this->isConfigured($user)
+                ? SteamFriend::where('user_id', $user->id)->where('status', SteamFriend::PENDING)->count()
+                : 0,
+            'field' => $field === null ? null : ['id' => $field->id, 'type' => $field->type],
+            'profiles' => $this->profiles($user),
+        ];
+    }
+
+    private function forgetKey(User $user): void
+    {
+        $user->forceFill([
+            'steam_api_key' => null,
+            'steam_id' => null,
+            'steam_account_name' => null,
+            'steam_synced_at' => null,
+        ])->save();
+    }
+}

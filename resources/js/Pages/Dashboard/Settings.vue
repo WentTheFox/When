@@ -34,6 +34,7 @@ import SettingsCalendarCard from '../../dashboard/SettingsCalendarCard.vue';
 import SettingsConnectionsCard from '../../dashboard/SettingsConnectionsCard.vue';
 import SettingsShareLinksCard from '../../dashboard/SettingsShareLinksCard.vue';
 import SettingsDiscordCard from '../../dashboard/SettingsDiscordCard.vue';
+import SettingsSteamCard from '../../dashboard/SettingsSteamCard.vue';
 import SettingsTelegramCard from '../../dashboard/SettingsTelegramCard.vue';
 import SettingsVrchatCard from '../../dashboard/SettingsVrchatCard.vue';
 import SettingsEventMatchingCard from '../../dashboard/SettingsEventMatchingCard.vue';
@@ -84,6 +85,14 @@ const props = defineProps<{
     available: boolean;
     connected: boolean;
     account_name: string | null;
+    synced_at: string | null;
+    user_id_definition_id: string | null;
+  };
+  /** The owner's own Steam Web API key lives on the server and is never sent here. */
+  steam: {
+    connected: boolean;
+    account_name: string | null;
+    steam_id: string | null;
     synced_at: string | null;
     user_id_definition_id: string | null;
   };
@@ -348,6 +357,10 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
 
       <BTab v-if="telegram.available" :id="SETTINGS_TABS.telegram" title="Telegram">
         <SettingsTelegramCard :definitions="vrchatIdDefinitions" :telegram="telegram" />
+      </BTab>
+
+      <BTab :id="SETTINGS_TABS.steam" title="Steam">
+        <SettingsSteamCard :definitions="vrchatIdDefinitions" :steam="steam" />
       </BTab>
 
       <BTab :id="SETTINGS_TABS.public" title="Public page">

@@ -176,6 +176,14 @@ class SettingsController extends Controller
                 'synced_at' => $user->telegram_synced_at?->toIso8601String(),
                 'user_id_definition_id' => $user->telegram_user_id_definition_id,
             ],
+            // §0.2 tier: only whether a key exists and whose profile it reads. The API key itself never leaves the server.
+            'steam' => [
+                'connected' => $user->steam_api_key !== null,
+                'account_name' => $user->steam_account_name,
+                'steam_id' => $user->steam_id,
+                'synced_at' => $user->steam_synced_at?->toIso8601String(),
+                'user_id_definition_id' => $user->steam_user_id_definition_id,
+            ],
             // Other-names candidates: identifier lists, lists and multi-line fields. Labels are E2EE like the rest.
             'alternativeNamesDefinitions' => $user->connectionAttributeDefinitions()
                 ->whereIn('type', FieldFeatures::BINDINGS['alternative_names']['types'])

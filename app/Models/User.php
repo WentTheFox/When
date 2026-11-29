@@ -91,6 +91,11 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $telegram_session
  * @property string|null $telegram_account_name
  * @property Carbon|null $telegram_synced_at
+ * @property string|null $steam_user_id_definition_id
+ * @property string|null $steam_api_key
+ * @property string|null $steam_id
+ * @property string|null $steam_account_name
+ * @property Carbon|null $steam_synced_at
  * @property string|null $vrcx_friends_source_id
  * @property-read Collection<int, ActivityLocalization> $activityLocalizations
  * @property-read int|null $activity_localizations_count
@@ -219,6 +224,11 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $primary_introducer_definition_id
  *
  * @method static Builder<static>|User wherePrimaryIntroducerDefinitionId($value)
+ * @method static Builder<static>|User whereSteamAccountName($value)
+ * @method static Builder<static>|User whereSteamApiKey($value)
+ * @method static Builder<static>|User whereSteamId($value)
+ * @method static Builder<static>|User whereSteamSyncedAt($value)
+ * @method static Builder<static>|User whereSteamUserIdDefinitionId($value)
  *
  * @mixin \Eloquent
  */
@@ -253,6 +263,7 @@ class User extends Authenticatable
         'vrchat_user_id_definition_id',
         'discord_user_id_definition_id',
         'telegram_user_id_definition_id',
+        'steam_user_id_definition_id',
         'vrcx_base_url',
         'vrcx_api_key',
         'vrcx_auto_create_friends',
@@ -313,6 +324,8 @@ class User extends Authenticatable
         'discord_refresh_token',
         // The Telegram session string is a full-account credential: decrypted only inside TelegramSyncService.
         'telegram_session',
+        // The owner's own Steam Web API key: decrypted only inside SteamClient calls, never serialized.
+        'steam_api_key',
     ];
 
     /**
@@ -354,6 +367,11 @@ class User extends Authenticatable
             'telegram_session' => 'encrypted',
             'telegram_account_name' => 'encrypted',
             'telegram_synced_at' => 'datetime',
+            // §0.2 tier: the owner's own Steam Web API key, APP_KEY-encrypted at rest.
+            'steam_api_key' => 'encrypted',
+            'steam_id' => 'encrypted',
+            'steam_account_name' => 'encrypted',
+            'steam_synced_at' => 'datetime',
             'dnd_event_pattern' => 'encrypted',
             'dnd_event_pattern_preview' => 'encrypted',
             'nap_event_pattern' => 'encrypted',

@@ -8,6 +8,7 @@ use App\Models\ConnectionVrchatProfile;
 use App\Models\ConnectionVrchatStay;
 use App\Models\DiscordFriend;
 use App\Models\InviteRedemption;
+use App\Models\SteamFriend;
 use App\Models\TelegramFriend;
 use App\Models\User;
 use App\Models\VrchatFriend;
@@ -74,6 +75,7 @@ class AccountExportService
         $zip->addFile('connections/vrchat-friends.json', $this->json($this->vrchatFriends($user)));
         $zip->addFile('connections/discord-friends.json', $this->json($this->discordFriends($user)));
         $zip->addFile('connections/telegram-friends.json', $this->json($this->telegramFriends($user)));
+        $zip->addFile('connections/steam-friends.json', $this->json($this->steamFriends($user)));
         $zip->addFile('connections/source-links.json', $this->json($this->connectionSourceLinks($user)));
     }
 
@@ -122,6 +124,7 @@ class AccountExportService
                 'vrchat_user_id_definition_id' => $user->vrchat_user_id_definition_id,
                 'discord_user_id_definition_id' => $user->discord_user_id_definition_id,
                 'telegram_user_id_definition_id' => $user->telegram_user_id_definition_id,
+                'steam_user_id_definition_id' => $user->steam_user_id_definition_id,
                 'vrcx_base_url' => $user->vrcx_base_url,
                 'vrcx_auto_create_friends' => $user->vrcx_auto_create_friends,
                 'vrcx_friends_source_id' => $user->vrcx_friends_source_id,
@@ -131,6 +134,10 @@ class AccountExportService
                 // Whether a Telegram account is logged in, and whose. The session string is never exported.
                 'telegram_connected' => $user->telegram_session !== null,
                 'telegram_account_name' => $user->telegram_account_name,
+                // Whether a Steam API key is stored, and whose profile it reads. The key itself is never exported.
+                'steam_connected' => $user->steam_api_key !== null,
+                'steam_id' => $user->steam_id,
+                'steam_account_name' => $user->steam_account_name,
                 'highlight_clause_pattern' => $user->highlight_clause_pattern,
                 'highlight_clause_pattern_preview' => $user->highlight_clause_pattern_preview,
                 'highlight_split_pattern' => $user->highlight_split_pattern,
@@ -511,6 +518,24 @@ class AccountExportService
                 'avatar_url' => $f->avatar_url,
                 'is_mutual' => $f->is_mutual,
                 'is_premium' => $f->is_premium,
+                'status' => $f->status,
+                'synced_at' => $f->synced_at?->toIso8601String(),
+            ])->all(),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function steamFriends(User $user): array
+    {
+        return [
+            'tier' => 'server-decrypted',
+            'note' => 'Steam friends seen by the sync, used to link or create connections. status: pending, created, or dismissed. Your Steam Web API key is never exported.',
+            'records' => SteamFriend::where('user_id', $user->id)->get()->map(fn ($f) => [
+                'id' => $f->id,
+                'steam_user_id' => $f->steam_user_id,
+                'persona_name' => $f->persona_name,
+                'avatar_url' => $f->avatar_url,
+                'friend_since' => $f->friend_since?->toIso8601String(),
                 'status' => $f->status,
                 'synced_at' => $f->synced_at?->toIso8601String(),
             ])->all(),

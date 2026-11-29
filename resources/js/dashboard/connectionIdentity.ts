@@ -4,16 +4,17 @@
  * Only accounts with a name count, as an ID nobody has looked up has nothing to show.
  */
 import type { DiscordProfile } from './discord';
+import type { SteamProfile } from './steam';
 import type { TelegramProfile } from './telegram';
 import type { VrchatProfile } from './vrchat';
 
-/** What the owner picked: 'discord:<id>' / 'vrchat:<id>' / 'telegram:<id>', 'none', or null for automatic. */
+/** What the owner picked: 'discord:<id>' / 'vrchat:<id>' / 'telegram:<id>' / 'steam:<id>', 'none', or null for automatic. */
 export const NO_IDENTITY = 'none';
 
 export interface IdentityOption {
   key: string;
   label: string;
-  provider: 'discord' | 'vrchat' | 'telegram';
+  provider: 'discord' | 'vrchat' | 'telegram' | 'steam';
   name: string;
   picture_url: string | null;
 }
@@ -22,9 +23,10 @@ export interface LinkedProfiles {
   discord?: DiscordProfile[];
   vrchat?: VrchatProfile[];
   telegram?: TelegramProfile[];
+  steam?: SteamProfile[];
 }
 
-const PROVIDER_LABEL = { discord: 'Discord', vrchat: 'VRChat', telegram: 'Telegram' } as const;
+const PROVIDER_LABEL = { discord: 'Discord', vrchat: 'VRChat', telegram: 'Telegram', steam: 'Steam' } as const;
 
 /** Every account that can stand for the connection, in the order "automatic" tries them. */
 export function identityOptions(profiles: LinkedProfiles): IdentityOption[] {
@@ -46,6 +48,9 @@ export function identityOptions(profiles: LinkedProfiles): IdentityOption[] {
     ...(profiles.telegram ?? [])
       .filter((p) => p.known && (p.name || p.username))
       .map((p) => option('telegram', p.telegram_user_id, (p.name || p.username) as string, p.picture_url)),
+    ...(profiles.steam ?? [])
+      .filter((p) => p.known && p.name)
+      .map((p) => option('steam', p.steam_user_id, p.name as string, p.picture_url)),
   ];
 }
 

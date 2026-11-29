@@ -1,0 +1,143 @@
+<?php
+
+namespace App\Http\Controllers\Dashboard;
+
+use App\Http\Controllers\Controller;
+use App\Models\SteamFriend;
+use App\Models\User;
+use App\Services\Steam\SteamException;
+use App\Services\Steam\SteamSyncService;
+use App\Support\FieldFeatures;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+
+/**
+ * The Steam connection: the owner's own Web API key and profile, a manual sync, and the friends waiting to be linked.
+ * §0.2 tier — see SteamSyncService.
+ */
+class SteamController extends Controller
+{
+    public function __construct(private readonly SteamSyncService $sync) {}
+
+    /** Checks the key and profile against Steam, then stores them. The key is never sent back. */
+    public function connect(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            // Steam keys are 32 hex characters.
+            'api_key' => ['required', 'string', 'regex:/^[0-9A-Fa-f]{32}$/'],
+            'profile' => ['required', 'string', 'max:200'],
+        ], ['api_key.regex' => 'A Steam Web API key is 32 letters and digits. Copy it from steamcommunity.com/dev/apikey.']);
+
+        try {
+            $this->sync->connect($request->user(), strtoupper($data['api_key']), $data['profile']);
+        } catch (SteamException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($this->sync->summary($request->user()->refresh()));
+    }
+
+    public function destroy(Request $request): RedirectResponse
+    {
+        $this->sync->disconnect($request->user());
+
+        return back()->with('status', 'Disconnected from Steam.');
+    }
+
+    /** Chooses the custom field that holds Steam user ids (null unselects). */
+    public function updateField(Request $request): RedirectResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $data = $request->validate([
+            'steam_user_id_definition_id' => ['present', 'nullable', 'uuid', Rule::exists('connection_attribute_definitions', 'id')
+                ->where('user_id', $user->id)->whereIn('type', FieldFeatures::BINDINGS['steam_user_id']['types'])->whereNull('deleted_at')],
+        ]);
+
+        $fieldId = $data['steam_user_id_definition_id'];
+
+        // One field holds one kind of id.
+        FieldFeatures::assertDistinctIdFields($user, ['steam_user_id_definition_id' => $fieldId]);
+
+        $user->steam_user_id_definition_id = $fieldId;
+        $user->save();
+
+        return back()->with('status', 'Steam settings saved.');
+    }
+
+    /** Runs the sync now, in the request, so the owner sees the outcome. */
+    public function syncNow(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $ran = $this->sync->sync($user);
+        } catch (SteamException $e) {
+            // A rejected key was just forgotten: tell the page so it asks for a new one.
+            return response()->json(['message' => $e->getMessage(), 'reauth' => $e->keyRejected], 422);
+        }
+
+        return response()->json(['ran' => $ran] + $this->sync->summary($user->refresh()));
+    }
+
+    /** Current state, for refreshing the page without a reload. */
+    public function summary(Request $request): JsonResponse
+    {
+        return response()->json($this->sync->summary($request->user()));
+    }
+
+    /**
+     * The friends waiting for the owner: Steam friends with no connection yet. They stay here, across page loads,
+     * until the owner acts on each. The browser does the linking, as a connection's name is encrypted there.
+     */
+    public function pendingFriends(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        if (! $this->sync->isConfigured($user)) {
+            return response()->json(['friends' => []]);
+        }
+
+        $friends = SteamFriend::where('user_id', $user->id)->where('status', SteamFriend::PENDING)->get()
+            // Names are encrypted at rest, so the order is made here rather than by the database.
+            ->sortBy(fn (SteamFriend $f) => mb_strtolower((string) ($f->persona_name ?? $f->steam_user_id)))
+            ->map(fn (SteamFriend $f) => [
+                'id' => $f->id,
+                'steam_user_id' => $f->steam_user_id,
+                'name' => $f->persona_name,
+                'picture_url' => $f->avatar_url,
+                'friend_since' => $f->friend_since?->toIso8601String(),
+            ])->values();
+
+        return response()->json(['friends' => $friends]);
+    }
+
+    /**
+     * The owner dealt with these friends: `ids` got a connection (created, or added to an existing one);
+     * `skipped` are dismissed for good. Anyone not mentioned stays pending.
+     */
+    public function completeFriends(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'ids' => ['present', 'array', 'max:500'],
+            'ids.*' => ['uuid'],
+            'skipped' => ['sometimes', 'array', 'max:500'],
+            'skipped.*' => ['uuid'],
+        ]);
+
+        $pending = fn () => SteamFriend::where('user_id', $request->user()->id)->where('status', SteamFriend::PENDING);
+
+        $done = $pending()->whereIn('id', $data['ids'])->update(['status' => SteamFriend::CREATED]);
+        $pending()->whereIn('id', $data['skipped'] ?? [])->update(['status' => SteamFriend::DISMISSED]);
+
+        // The friends just linked get their names as highlight tokens at once, not at the next sync.
+        $this->sync->addNameTokens($request->user());
+
+        return response()->json(['completed' => $done]);
+    }
+}

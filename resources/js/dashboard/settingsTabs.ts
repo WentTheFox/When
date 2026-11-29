@@ -24,6 +24,7 @@ export const SETTINGS_TABS = {
   vrchat: 'settings-tab-vrchat',
   discord: 'settings-tab-discord',
   telegram: 'settings-tab-telegram',
+  steam: 'settings-tab-steam',
   public: 'settings-tab-public',
 } as const;
 
@@ -49,6 +50,8 @@ const ANCHOR_TABS: Record<string, SettingsTabName> = {
   'discord-user-id': 'discord',
   telegram: 'telegram',
   'telegram-user-id': 'telegram',
+  steam: 'steam',
+  'steam-user-id': 'steam',
   public_page_title: 'public',
 };
 

@@ -1,0 +1,428 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\SyncSteamFriends;
+use App\Models\Connection;
+use App\Models\ConnectionAttributeDefinition;
+use App\Models\ConnectionAttributeValue;
+use App\Models\SteamFriend;
+use App\Models\User;
+use App\Services\Account\AccountExportService;
+use App\Services\Steam\SteamClient;
+use App\Services\Steam\SteamSyncService;
+use App\Support\FieldFeatures;
+use App\Support\SteamUserId;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+use ZipStream\ZipStream;
+
+/** The Steam friends import: the owner's own API key, connecting, sync, and the linking endpoints. */
+class SteamIntegrationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const ME = '76561190000000001';
+
+    private const OLD = '76561190000000002';
+
+    private const LINKED = '76561190000000003';
+
+    private const NEW = '76561190000000004';
+
+    private const KEY = 'ABCDEF0123456789ABCDEF0123456789';
+
+    private const AVATAR = 'https://avatars.steamstatic.com/abc_full.jpg';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // No test may reach the real Steam API: an unfaked request fails the test instead of going out.
+        Http::preventStrayRequests();
+    }
+
+    private function owner(bool $connected = true): User
+    {
+        $user = User::factory()->create();
+        $definition = ConnectionAttributeDefinition::create([
+            'id' => (string) Str::uuid(), 'user_id' => $user->id, 'label_ciphertext' => 'opaque', 'type' => 'identifier_list',
+        ]);
+        $user->forceFill(['steam_user_id_definition_id' => $definition->id])->save();
+
+        if ($connected) {
+            $user->forceFill(['steam_api_key' => self::KEY, 'steam_id' => self::ME, 'steam_account_name' => 'Owner'])->save();
+        }
+
+        return $user->refresh();
+    }
+
+    private function connectionWith(User $user, string $steamId): Connection
+    {
+        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        ConnectionAttributeValue::create([
+            'connection_id' => $connection->id, 'attribute_definition_id' => $user->steam_user_id_definition_id, 'identifier_list_value' => [$steamId],
+        ]);
+
+        return $connection;
+    }
+
+    /**
+     * @param  list<string>  $ids
+     * @param  array<string, mixed>  $extra  Further Steam routes to fake, overriding the defaults.
+     */
+    private function fakeSteam(array $ids, array $extra = []): Factory
+    {
+        $friends = array_map(fn (string $id) => ['steamid' => $id, 'relationship' => 'friend', 'friend_since' => 1700000000], $ids);
+        $players = array_map(fn (string $id) => ['steamid' => $id, 'personaname' => 'Persona'.substr($id, -2), 'avatarfull' => self::AVATAR], [...$ids, self::ME]);
+        // A hostile avatar URL must never be kept.
+        $players[] = ['steamid' => '76561190000000099', 'personaname' => 'Evil', 'avatarfull' => 'https://evil.example/track.gif'];
+
+        Http::swap($factory = new Factory);
+        $factory->preventStrayRequests();
+        $factory->fake($extra + [
+            'api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response(['friendslist' => ['friends' => $friends]]),
+            'api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response(['response' => ['players' => $players]]),
+            'api.steampowered.com/ISteamUser/ResolveVanityURL/*' => Http::response(['response' => ['success' => 1, 'steamid' => self::ME]]),
+        ]);
+
+        return $factory;
+    }
+
+    /** @return array<string, string> */
+    private function statuses(User $user): array
+    {
+        return SteamFriend::where('user_id', $user->id)->get()->mapWithKeys(fn ($f) => [$f->steam_user_id => $f->status])->sortKeys()->all();
+    }
+
+    public function test_profile_input_is_understood_in_every_form_people_type_it(): void
+    {
+        $this->assertSame(['id' => self::ME, 'vanity' => null], SteamUserId::parseProfile(' '.self::ME.' '));
+        $this->assertSame(['id' => self::ME, 'vanity' => null], SteamUserId::parseProfile('https://steamcommunity.com/profiles/'.self::ME.'/'));
+        $this->assertSame(['id' => null, 'vanity' => 'went-the_fox'], SteamUserId::parseProfile('steamcommunity.com/id/went-the_fox/friends'));
+        $this->assertSame(['id' => null, 'vanity' => 'wentthefox'], SteamUserId::parseProfile('wentthefox'));
+        $this->assertSame(['id' => null, 'vanity' => null], SteamUserId::parseProfile('not a profile!'));
+        $this->assertSame(['id' => null, 'vanity' => null], SteamUserId::parseProfile('https://evil.example/id/x'));
+    }
+
+    public function test_connecting_checks_the_key_then_stores_it_encrypted_and_never_returns_it(): void
+    {
+        $user = $this->owner(connected: false);
+        $factory = $this->fakeSteam([self::OLD]);
+
+        $response = $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => strtolower(self::KEY), 'profile' => self::ME])
+            ->assertOk()->assertJson(['connected' => true, 'account_name' => 'Persona01', 'steam_id' => self::ME]);
+
+        $this->assertStringNotContainsString(self::KEY, $response->getContent());
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetFriendList') && $r['key'] === self::KEY);
+
+        $raw = DB::table('users')->where('id', $user->id)->value('steam_api_key');
+        $this->assertNotSame(self::KEY, $raw);
+        $this->assertStringNotContainsString(self::KEY, (string) $raw);
+        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
+        $this->assertArrayNotHasKey('steam_api_key', $user->toArray());
+    }
+
+    public function test_a_vanity_name_is_resolved_before_connecting(): void
+    {
+        $user = $this->owner(connected: false);
+        $factory = $this->fakeSteam([]);
+
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'https://steamcommunity.com/id/wentthefox'])
+            ->assertOk();
+
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'ResolveVanityURL') && $r['vanityurl'] === 'wentthefox');
+        $this->assertSame(self::ME, $user->refresh()->steam_id);
+    }
+
+    public function test_a_rejected_key_a_private_list_and_bad_input_store_nothing_and_say_why(): void
+    {
+        $user = $this->owner(connected: false);
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response('Forbidden', 403)]);
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => self::ME])
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'rejected the API key'));
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Unauthorized', 401)]);
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => self::ME])
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'private'));
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/ResolveVanityURL/*' => Http::response(['response' => ['success' => 42]])]);
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'nobodyhere'])
+            ->assertStatus(422);
+
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => 'short', 'profile' => self::ME])
+            ->assertStatus(422)->assertJsonValidationErrors('api_key');
+        $this->actingAs($user)->postJson(route('settings.steam.connect'), ['api_key' => self::KEY, 'profile' => 'not a profile!'])
+            ->assertStatus(422);
+
+        $this->assertNull($user->refresh()->steam_api_key);
+    }
+
+    public function test_the_key_never_reaches_an_error_message_or_the_log(): void
+    {
+        Log::spy();
+        $user = $this->owner();
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => fn () => throw new ConnectionException('cURL error: https://api.steampowered.com/?key='.self::KEY)]);
+
+        $response = $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
+
+        $this->assertStringNotContainsString(self::KEY, $response->getContent());
+        Log::shouldNotHaveReceived('warning');
+    }
+
+    public function test_the_first_sync_makes_friends_pending_unless_they_already_have_a_connection(): void
+    {
+        $user = $this->owner();
+        $this->connectionWith($user, self::LINKED);
+        $this->fakeSteam([self::OLD, self::LINKED, self::NEW]);
+
+        $this->assertTrue(app(SteamSyncService::class)->sync($user));
+
+        $this->assertSame([self::OLD => 'pending', self::LINKED => 'created', self::NEW => 'pending'], $this->statuses($user));
+        $row = SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD);
+        $this->assertSame('Persona02', $row->persona_name);
+        $this->assertSame(self::AVATAR, $row->avatar_url);
+        $this->assertSame(1700000000, $row->friend_since->getTimestamp());
+        $this->assertNotNull($user->refresh()->steam_synced_at);
+    }
+
+    public function test_avatars_outside_steams_cdn_are_never_stored(): void
+    {
+        $this->assertSame(self::AVATAR, SteamClient::safeAvatar(self::AVATAR));
+        $this->assertSame('https://avatars.akamai.steamstatic.com/x.jpg', SteamClient::safeAvatar('https://avatars.akamai.steamstatic.com/x.jpg'));
+        $this->assertNull(SteamClient::safeAvatar('http://avatars.steamstatic.com/x.jpg'));
+        $this->assertNull(SteamClient::safeAvatar('https://evil.example/steamstatic.com/x.jpg'));
+        $this->assertNull(SteamClient::safeAvatar('javascript:alert(1)'));
+        $this->assertNull(SteamClient::safeAvatar(null));
+    }
+
+    public function test_the_stored_fields_are_encrypted_at_rest(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+
+        $row = (array) DB::table('steam_friends')->where('user_id', $user->id)->first();
+
+        foreach (['steam_user_id', 'persona_name', 'avatar_url'] as $column) {
+            $this->assertNotNull($row[$column]);
+            $this->assertStringNotContainsString(self::OLD, $row[$column]);
+            $this->assertStringNotContainsString('Persona02', $row[$column]);
+        }
+        $this->assertSame(SteamUserId::hash(self::OLD), $row['steam_user_id_hash']);
+
+        $account = DB::table('users')->where('id', $user->id)->first();
+        $this->assertStringNotContainsString(self::ME, (string) $account->steam_id);
+        $this->assertStringNotContainsString('Owner', (string) $account->steam_account_name);
+    }
+
+    public function test_a_background_sync_only_adds_new_friends_and_asks_steam_only_about_them(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+        SteamFriend::where('user_id', $user->id)->update(['status' => SteamFriend::DISMISSED]);
+
+        $factory = $this->fakeSteam([self::OLD, self::NEW]);
+        app(SteamSyncService::class)->sync($user, onlyNew: true);
+
+        $this->assertSame([self::OLD => 'dismissed', self::NEW => 'pending'], $this->statuses($user));
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetPlayerSummaries') && $r['steamids'] === self::NEW);
+    }
+
+    public function test_a_full_sync_refreshes_names_but_a_dismissed_friend_stays_dismissed_and_nobody_is_deleted(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD, self::NEW]);
+        app(SteamSyncService::class)->sync($user);
+        SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD)->forceFill(['status' => SteamFriend::DISMISSED, 'persona_name' => 'Stale'])->save();
+
+        // NEW has unfriended the owner: still remembered.
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+
+        $this->assertSame([self::OLD => 'dismissed', self::NEW => 'pending'], $this->statuses($user));
+        $this->assertSame('Persona02', SteamFriend::where('user_id', $user->id)->get()->firstWhere('steam_user_id', self::OLD)->persona_name);
+    }
+
+    public function test_a_rejected_key_is_forgotten_so_the_owner_supplies_a_new_one(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Forbidden', 403)]);
+
+        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422)->assertJson(['reauth' => true]);
+
+        $this->assertNull($user->refresh()->steam_api_key);
+    }
+
+    public function test_a_private_list_after_connecting_keeps_the_key_and_says_so(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetFriendList/*' => Http::response('Unauthorized', 401)]);
+
+        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422)->assertJson(['reauth' => false]);
+
+        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
+    }
+
+    public function test_sync_needs_a_connection_and_the_field_chosen(): void
+    {
+        $this->owner(connected: false);
+        $user = $this->owner();
+        $user->forceFill(['steam_user_id_definition_id' => null])->save();
+
+        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
+        $this->actingAs($this->owner(connected: false))->postJson(route('settings.steam.sync'))->assertStatus(422);
+    }
+
+    public function test_a_stale_list_queues_a_background_sync_once_and_a_fresh_or_unconfigured_one_does_not(): void
+    {
+        Queue::fake();
+        $service = app(SteamSyncService::class);
+
+        $stale = $this->owner();
+        $service->maybeQueue($stale);
+        $service->maybeQueue($stale); // within the cooldown
+        Queue::assertPushed(SyncSteamFriends::class, 1);
+
+        Queue::fake();
+        $fresh = $this->owner();
+        $fresh->forceFill(['steam_synced_at' => now()->subMinutes(5)])->save();
+        $service->maybeQueue($fresh);
+        $service->maybeQueue($this->owner(connected: false));
+        Queue::assertNothingPushed();
+    }
+
+    public function test_the_connections_page_queues_the_sync(): void
+    {
+        Queue::fake();
+
+        $this->actingAs($this->owner())->get(route('dashboard.connections'))->assertOk();
+
+        Queue::assertPushed(SyncSteamFriends::class);
+    }
+
+    public function test_pending_friends_are_listed_and_completing_links_or_dismisses_them(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD, self::NEW]);
+        app(SteamSyncService::class)->sync($user);
+
+        $friends = $this->actingAs($user)->getJson(route('dashboard.steam.friends'))->assertOk()->json('friends');
+        $this->assertSame([self::OLD, self::NEW], collect($friends)->pluck('steam_user_id')->sort()->values()->all());
+        $this->assertSame('Persona02', collect($friends)->firstWhere('steam_user_id', self::OLD)['name']);
+
+        $ids = collect($friends)->pluck('id', 'steam_user_id');
+        $this->actingAs($user)->postJson(route('dashboard.steam.friends.complete'), ['ids' => [$ids[self::OLD]], 'skipped' => [$ids[self::NEW]]])
+            ->assertOk()->assertJson(['completed' => 1]);
+
+        $this->assertSame([self::OLD => 'created', self::NEW => 'dismissed'], $this->statuses($user));
+        $this->actingAs($user)->getJson(route('dashboard.steam.friends'))->assertJson(['friends' => []]);
+    }
+
+    public function test_one_owner_cannot_complete_anothers_friends(): void
+    {
+        $owner = $this->owner();
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($owner);
+        $id = SteamFriend::where('user_id', $owner->id)->value('id');
+
+        $this->actingAs($this->owner())->postJson(route('dashboard.steam.friends.complete'), ['ids' => [$id]])->assertOk()->assertJson(['completed' => 0]);
+
+        $this->assertSame([self::OLD => 'pending'], $this->statuses($owner));
+    }
+
+    public function test_the_field_must_be_an_own_identifier_field_and_different_from_the_other_id_fields(): void
+    {
+        $user = $this->owner();
+        $other = $this->owner();
+
+        $this->actingAs($user)->put(route('settings.steam.update'), ['steam_user_id_definition_id' => $other->steam_user_id_definition_id])->assertSessionHasErrors('steam_user_id_definition_id');
+
+        $user->forceFill(['telegram_user_id_definition_id' => $user->steam_user_id_definition_id, 'steam_user_id_definition_id' => null])->save();
+        $this->actingAs($user)->put(route('settings.steam.update'), ['steam_user_id_definition_id' => $user->telegram_user_id_definition_id])->assertSessionHasErrors('steam_user_id_definition_id');
+
+        $this->actingAs($user)->put(route('settings.steam.update'), ['steam_user_id_definition_id' => null])->assertSessionHasNoErrors();
+    }
+
+    public function test_the_chosen_field_cannot_be_deleted_while_selected(): void
+    {
+        $user = $this->owner();
+
+        $this->assertSame(['Steam user ID'], FieldFeatures::labelsFor($user, (string) $user->steam_user_id_definition_id));
+    }
+
+    public function test_disconnecting_forgets_the_key_and_keeps_the_friends(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+
+        $this->actingAs($user)->delete(route('settings.steam.destroy'))->assertRedirect();
+
+        $user->refresh();
+        $this->assertNull($user->steam_api_key);
+        $this->assertNull($user->steam_id);
+        $this->assertSame([self::OLD => 'pending'], $this->statuses($user));
+    }
+
+    public function test_the_summary_gives_each_connection_its_linked_friends(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::OLD);
+        $this->connectionWith($user, self::NEW);
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+
+        $summary = app(SteamSyncService::class)->summary($user->refresh());
+
+        $this->assertSame([['steam_user_id' => self::OLD, 'known' => true, 'name' => 'Persona02', 'picture_url' => self::AVATAR]], $summary['profiles'][$connection->id]);
+        $this->assertArrayNotHasKey('api_key', $summary);
+        $this->assertStringNotContainsString(self::KEY, json_encode($summary));
+    }
+
+    public function test_the_export_includes_friends_and_the_profile_but_never_the_key(): void
+    {
+        $user = $this->owner();
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user);
+
+        $files = [];
+        $zip = \Mockery::mock(ZipStream::class);
+        $zip->shouldReceive('addFile')->andReturnUsing(function (string $name, string $data) use (&$files) {
+            $files[$name] = $data;
+        });
+        app(AccountExportService::class)->build($zip, $user->refresh());
+
+        $friends = json_decode($files['connections/steam-friends.json'], true);
+        $this->assertSame('server-decrypted', $friends['tier']);
+        $this->assertSame(self::OLD, $friends['records'][0]['steam_user_id']);
+        $this->assertSame('Persona02', $friends['records'][0]['persona_name']);
+        $profile = json_decode($files['account/profile.json'], true)['records'][0];
+        $this->assertTrue($profile['steam_connected']);
+        $this->assertSame(self::ME, $profile['steam_id']);
+
+        foreach ($files as $contents) {
+            $this->assertStringNotContainsString(self::KEY, $contents);
+        }
+    }
+
+    public function test_the_key_never_appears_in_the_settings_page_props(): void
+    {
+        $user = $this->owner();
+
+        $props = $this->actingAs($user)->get(route('settings.edit'))->assertOk()->viewData('page')['props'];
+
+        $this->assertSame(['connected' => true, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
+        $this->assertStringNotContainsString(self::KEY, json_encode($props));
+    }
+}

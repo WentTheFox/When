@@ -4,11 +4,12 @@ namespace App\Services;
 
 use App\Models\Connection;
 use App\Services\Discord\DiscordSyncService;
+use App\Services\Steam\SteamSyncService;
 use App\Services\Telegram\TelegramSyncService;
 use App\Services\Vrcx\VrcxSyncService;
 
 /**
- * The linked Discord / VRChat / Telegram account that stands for a connection: its picture and
+ * The linked Discord / VRChat / Telegram / Steam account that stands for a connection: its picture and
  * name in the dashboard's lists and in the free page's header (§0.2 tier: names and pictures are
  * server-readable). Options come from the connection; only accounts with a name are offered, as an
  * ID nobody has looked up has nothing to show.
@@ -24,9 +25,10 @@ class ConnectionIdentity
         private readonly DiscordSyncService $discord,
         private readonly VrcxSyncService $vrcx,
         private readonly TelegramSyncService $telegram,
+        private readonly SteamSyncService $steam,
     ) {}
 
-    /** @return list<array{key: string, provider: 'discord'|'vrchat'|'telegram', name: string, username: ?string, picture_url: ?string}> */
+    /** @return list<array{key: string, provider: 'discord'|'vrchat'|'telegram'|'steam', name: string, username: ?string, picture_url: ?string}> */
     public function options(Connection $connection): array
     {
         $options = [];
@@ -66,6 +68,18 @@ class ConnectionIdentity
                     'provider' => 'telegram',
                     'name' => $name,
                     'username' => $p['username'],
+                    'picture_url' => $p['picture_url'],
+                ];
+            }
+        }
+
+        foreach ($this->steam->profilesFor($connection->user, $connection->id) as $p) {
+            if ($p['known'] && $p['name']) {
+                $options[] = [
+                    'key' => "steam:{$p['steam_user_id']}",
+                    'provider' => 'steam',
+                    'name' => $p['name'],
+                    'username' => null,
                     'picture_url' => $p['picture_url'],
                 ];
             }

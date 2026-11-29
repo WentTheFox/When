@@ -10,6 +10,7 @@ use App\Models\ShareLink;
 use App\Services\Calendar\HighlightWordsResolver;
 use App\Services\ConnectionIdentity;
 use App\Services\Discord\DiscordSyncService;
+use App\Services\Steam\SteamSyncService;
 use App\Services\Telegram\TelegramSyncService;
 use App\Services\Vrcx\VrcxSyncService;
 use App\Support\FieldFeatures;
@@ -42,7 +43,7 @@ use Inertia\Response;
  */
 class ConnectionController extends Controller
 {
-    public function __construct(private readonly VrcxSyncService $vrcx, private readonly DiscordSyncService $discord, private readonly TelegramSyncService $telegram, private readonly ConnectionIdentity $identities) {}
+    public function __construct(private readonly VrcxSyncService $vrcx, private readonly DiscordSyncService $discord, private readonly TelegramSyncService $telegram, private readonly SteamSyncService $steam, private readonly ConnectionIdentity $identities) {}
 
     public function index(Request $request): Response
     {
@@ -54,6 +55,8 @@ class ConnectionController extends Controller
         $this->discord->maybeQueue($user);
         // Same for Telegram contacts (a no-op unless the operator set up the sidecar and the owner logged in).
         $this->telegram->maybeQueue($user);
+        // And Steam friends (a no-op unless the owner connected Steam and chose the field).
+        $this->steam->maybeQueue($user);
 
         return Inertia::render('Dashboard/Connections', [
             'connections' => $user->connections()->with(['attributeValues', 'sources', 'shareLink'])->ordered()->get([
@@ -77,6 +80,7 @@ class ConnectionController extends Controller
             'vrchat' => $this->vrcx->summary($user),
             'discord' => $this->discord->summary($user),
             'telegram' => $this->telegram->summary($user),
+            'steam' => $this->steam->summary($user),
             // The multi-line custom field that holds what used to be the built-in notes; null until there is one.
             'notesFieldId' => $user->notes_field_definition_id,
             // The custom field listing a connection's other names; the connection search matches on it too.
@@ -317,6 +321,7 @@ class ConnectionController extends Controller
             'vrchat_profiles' => $this->vrcx->profilesFor($connection->id),
             'discord_profiles' => $discordProfiles,
             'telegram_profiles' => $this->telegram->profilesFor($request->user(), $connection->id),
+            'steam_profiles' => $this->steam->profilesFor($request->user(), $connection->id),
         ], 201);
     }
 
@@ -359,6 +364,7 @@ class ConnectionController extends Controller
             'vrchat_profiles' => $this->vrcx->profilesFor($connection->id),
             'discord_profiles' => $discordProfiles,
             'telegram_profiles' => $this->telegram->profilesFor($request->user(), $connection->id),
+            'steam_profiles' => $this->steam->profilesFor($request->user(), $connection->id),
         ]);
     }
 
