@@ -76,3 +76,20 @@ export function radialLayout(focusId: string, neighbourIds: string[]): Map<strin
 
   return out;
 }
+
+/**
+ * Every node spread evenly over a disc (a sunflower spiral: equal density from the middle to the rim, and no two on a
+ * line), ignoring the links. Used while the map waits for the decrypted edges, when the only links known are the
+ * server's source memberships: laying those out would cluster the nodes around their hubs and then move them all
+ * again once the full picture is there. Deterministic for a given node order.
+ */
+export function uniformLayout(nodes: readonly GraphNode[], radius = 1000): Map<string, Point> {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  const out = new Map<string, Point>();
+  nodes.forEach((node, i) => {
+    const r = Math.sqrt((i + 0.5) / nodes.length) * radius;
+    out.set(node.id, { x: Math.cos(i * golden) * r, y: Math.sin(i * golden) * r });
+  });
+
+  return out;
+}

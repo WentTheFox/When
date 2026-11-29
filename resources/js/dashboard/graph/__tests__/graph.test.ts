@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { arrowsFor } from '../arrows';
-import { layoutGraph, radialLayout } from '../layout';
+import { layoutGraph, radialLayout, uniformLayout } from '../layout';
 import { focusSubgraph } from '../neighbourhood';
 import { layoutTransition } from '../transition';
 import type { GraphEdge, GraphNode } from '../types';
@@ -135,5 +135,31 @@ describe('layoutTransition', () => {
     expect(from.get('d')).toEqual(at(30, 30));
     expect([...entering].sort()).toEqual(['c', 'd']);
     expect(from.has('b')).toBe(false);
+  });
+});
+
+describe('uniformLayout', () => {
+  const many = Array.from({ length: 400 }, (_, i) => ({ id: `n${i}`, type: 'connection' as const, color_key: null }));
+
+  it('places every node once, inside the disc, and is deterministic', () => {
+    const one = uniformLayout(many, 1000);
+    expect(one.size).toBe(400);
+    for (const p of one.values()) expect(Math.hypot(p.x, p.y)).toBeLessThanOrEqual(1000);
+    expect(uniformLayout(many, 1000)).toEqual(one);
+  });
+
+  it('spreads them evenly: about the same number of nodes in each quarter of the area', () => {
+    const points = [...uniformLayout(many, 1000).values()];
+    // Equal-area rings: radius at 1/4, 2/4, 3/4 of the area.
+    const rings = [0, 0.25, 0.5, 0.75, 1].map((f) => 1000 * Math.sqrt(f));
+    const counts = rings.slice(1).map((outer, i) => points.filter((p) => { const d = Math.hypot(p.x, p.y); return d >= rings[i] && d < outer + (i === 3 ? 1 : 0); }).length);
+    for (const c of counts) expect(Math.abs(c - 100)).toBeLessThanOrEqual(3);
+  });
+
+  it('keeps the nearest neighbours well apart (no clumps)', () => {
+    const points = [...uniformLayout(many, 1000).values()];
+    let nearest = Infinity;
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) nearest = Math.min(nearest, Math.hypot(points[i].x - points[j].x, points[i].y - points[j].y));
+    expect(nearest).toBeGreaterThan(20);
   });
 });

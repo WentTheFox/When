@@ -22,7 +22,7 @@ import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
 import { bubbleRadius, collapseAmount, findClusters, type Clusters } from './clusters';
 import { ringAngles, ringPoint } from './iconRing';
-import { layoutGraph, radialLayout } from './layout';
+import { layoutGraph, radialLayout, uniformLayout } from './layout';
 import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
 import { layoutTransition } from './transition';
@@ -70,6 +70,15 @@ const loaded = ref(false);
 const resolvedTheme = useResolvedTheme();
 const { getRecordKey, vaultUnlocked } = useVault();
 
+/**
+ * True once the decrypted edges (relationships, introducers, memberships) have been built since the last unlock. Until then
+ * the only links known are the ones the server could draw, so showing them would be a partial picture that changes
+ * under the owner; the map shows just the nodes, then the links and the layout together. A later rebuild (after an edit)
+ * keeps the links it has instead of blinking them away.
+ */
+const edgesReady = ref(false);
+const edgesPending = computed(() => vaultUnlocked.value && loaded.value && !edgesReady.value);
+
 const data = shallowRef<GraphResponse | null>(null);
 const serverEdges = shallowRef<GraphEdge[]>([]);
 const relationshipEdges = shallowRef<GraphEdge[]>([]);
@@ -98,6 +107,8 @@ const active = computed(() => (trail.value.length ? focusSubgraph(allNodes.value
 
 const positions = computed<Map<string, Point>>(() => {
   if (!data.value) return new Map();
+  // Until the decrypted edges are in, the nodes are spread evenly instead: laid out by the few links known they would cluster round their hubs and then all move.
+  if (!focusId.value && edgesPending.value) return uniformLayout(allNodes.value);
   if (!focusId.value) return layoutGraph(allNodes.value, allEdges.value, data.value.seed);
 
   if (trail.value.length > 1) return layoutGraph(active.value.nodes, active.value.edges, data.value.seed);
@@ -740,14 +751,6 @@ let loadedVersion: string | null = null;
 /** How many edge builds are running; the decrypting notice shows while any is. */
 const edgeBuilds = ref(0);
 const decrypting = computed(() => vaultUnlocked.value && (!props.ready || edgeBuilds.value > 0));
-/**
- * True once the decrypted edges (relationships, introducers, memberships) have been built since the last unlock. Until then
- * the only links known are the ones the server could draw, so showing them would be a partial picture that changes
- * under the owner; the map shows just the nodes, then the links and the layout together. A later rebuild (after an edit)
- * keeps the links it has instead of blinking them away.
- */
-const edgesReady = ref(false);
-const edgesPending = computed(() => vaultUnlocked.value && loaded.value && !edgesReady.value);
 
 /**
  * Connections whose only link is to one source are folded into that source's bubble when zoomed out (see clusters.ts).
