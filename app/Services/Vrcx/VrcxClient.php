@@ -56,31 +56,25 @@ final class VrcxClient
     }
 
     /**
-     * The server URL and key to use for this request: opened with the credential key the browser sent when the owner
-     * chose to seal them (§0.1), otherwise the server-encrypted ones. Null when there are none, or the sealed ones
-     * cannot be opened (no key, wrong key).
+     * The server URL and key to use for this request: the sealed ones, opened with the credential key the browser sent
+     * (§0.1). Null when there are none, or they cannot be opened (no key, wrong key).
      *
      * @return array{base_url: string, api_key: string}|null
      */
     public static function credentialsOf(User $user, ?string $credentialKey = null): ?array
     {
-        if ($user->vrcx_credentials_ciphertext !== null) {
-            if ($credentialKey === null || $credentialKey === '') {
-                return null;
-            }
-
-            try {
-                $opened = SealedCredential::openJson($user->vrcx_credentials_ciphertext, $credentialKey);
-            } catch (SealedCredentialException) {
-                return null;
-            }
-
-            $baseUrl = (string) ($opened['base_url'] ?? '');
-            $apiKey = (string) ($opened['api_key'] ?? '');
-        } else {
-            $baseUrl = (string) $user->vrcx_base_url;
-            $apiKey = (string) $user->vrcx_api_key;
+        if ($user->vrcx_credentials_ciphertext === null || $credentialKey === null || $credentialKey === '') {
+            return null;
         }
+
+        try {
+            $opened = SealedCredential::openJson($user->vrcx_credentials_ciphertext, $credentialKey);
+        } catch (SealedCredentialException) {
+            return null;
+        }
+
+        $baseUrl = (string) ($opened['base_url'] ?? '');
+        $apiKey = (string) ($opened['api_key'] ?? '');
 
         return $baseUrl === '' || $apiKey === '' ? null : ['base_url' => $baseUrl, 'api_key' => $apiKey];
     }

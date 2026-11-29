@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\SyncVrcxData;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
@@ -10,7 +9,6 @@ use App\Models\ConnectionVrchatProfile;
 use App\Models\ConnectionVrchatStay;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
-use App\Services\Crypto\SealedCredential;
 use App\Services\Vrcx\VrcxClient;
 use App\Services\Vrcx\VrcxException;
 use App\Services\Vrcx\VrcxSyncService;
@@ -21,8 +19,9 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use Tests\Concerns\SealsVrcxCredentials;
 use Tests\TestCase;
 use ZipStream\ZipStream;
 
@@ -30,6 +29,7 @@ use ZipStream\ZipStream;
 class VrcxIntegrationTest extends TestCase
 {
     use RefreshDatabase;
+    use SealsVrcxCredentials;
 
     private const ALICE = 'usr_00000000-0000-0000-0000-00000000a11c';
 
@@ -48,8 +48,7 @@ class VrcxIntegrationTest extends TestCase
         $user = User::factory()->create();
         $definition = $this->definition($user, $type);
         $user->forceFill([
-            'vrcx_base_url' => 'https://vrcx.example.test',
-            'vrcx_api_key' => 'vrcx_key_secret',
+            'vrcx_credentials_ciphertext' => $this->sealedPayload()['vrcx_credentials_ciphertext'],
             'vrchat_user_id_definition_id' => $definition->id,
         ])->save();
 
@@ -108,7 +107,7 @@ class VrcxIntegrationTest extends TestCase
             $connection = $this->link($user, $definition, $type === 'identifier_list' ? ['  '.strtoupper(self::ALICE), 'not-an-id'] : self::ALICE);
             $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60), $this->interval('2026-10-02T10:00:00.000Z', 30, 3)]);
 
-            $this->assertTrue(app(VrcxSyncService::class)->sync($user));
+            $this->assertTrue(app(VrcxSyncService::class)->sync($user, self::VRCX_CK));
 
             $profile = ConnectionVrchatProfile::where('connection_id', $connection->id)->sole();
             $this->assertSame(self::ALICE, $profile->vrchat_user_id);
@@ -131,7 +130,7 @@ class VrcxIntegrationTest extends TestCase
         $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([]);
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         Http::assertSent(fn ($r) => $r->method() === 'POST' && str_ends_with($r->url(), '/api/v1/users') && $r['ids'] === [self::ALICE]);
         Http::assertSent(fn ($r) => $r->hasHeader('Authorization', 'Bearer vrcx_key_secret') && str_starts_with($r->url(), 'https://vrcx.example.test/api/v1/'));
@@ -146,7 +145,7 @@ class VrcxIntegrationTest extends TestCase
         }
         $this->fakeVrcx([]);
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $sizes = Http::recorded(fn ($request) => str_ends_with($request->url(), '/api/v1/users'))->map(fn ($pair) => count($pair[0]['ids']))->values()->all();
         $this->assertSame([50, 50, 20], $sizes);
@@ -173,7 +172,7 @@ class VrcxIntegrationTest extends TestCase
                     : []]])->all()]),
         ]);
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $calls = Http::recorded(fn ($request) => str_ends_with($request->url(), '/api/v1/time-together'))
             ->map(fn ($pair) => [$pair[0]['ids'], $pair[0]['offset']])->values()->all();
@@ -188,11 +187,11 @@ class VrcxIntegrationTest extends TestCase
         $service = app(VrcxSyncService::class);
 
         $this->fakeVrcx([$this->interval('2026-07-01T10:00:00.000Z', 60), $this->interval('2026-10-01T10:00:00.000Z', 10)]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         // The July stay has aged out of VRCX's window, and the October one grew since it was still open.
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 25)]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->assertSame(2, ConnectionVrchatStay::where('connection_id', $connection->id)->count());
         $stats = ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->stats;
@@ -207,7 +206,7 @@ class VrcxIntegrationTest extends TestCase
         $service = app(VrcxSyncService::class);
 
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60), $this->interval('2026-10-01T11:08:00.000Z', 52)]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $stay = ConnectionVrchatStay::where('connection_id', $connection->id)->sole();
         $this->assertSame('2026-10-01T10:00:00.000Z', $stay->payload['start']);
@@ -216,12 +215,12 @@ class VrcxIntegrationTest extends TestCase
         $id = $stay->id;
 
         // Same data again: still the one row.
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
         $this->assertSame($id, ConnectionVrchatStay::where('connection_id', $connection->id)->sole()->id);
 
         // The first stay aged out of VRCX's window and a new one follows within the gap: the stored block grows, no duplicate.
         $this->fakeVrcx([$this->interval('2026-10-01T11:08:00.000Z', 52), $this->interval('2026-10-01T12:06:00.000Z', 30)]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $stay = ConnectionVrchatStay::where('connection_id', $connection->id)->sole();
         $this->assertSame($id, $stay->id);
@@ -245,7 +244,7 @@ class VrcxIntegrationTest extends TestCase
         }
 
         $this->fakeVrcx([]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $stay = ConnectionVrchatStay::where('connection_id', $connection->id)->sole();
         $this->assertSame('2026-10-01T12:00:00.000Z', $stay->payload['end']);
@@ -256,13 +255,13 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $this->freshHttp()->fake([
             '*/api/v1/users*' => Http::response(['ok' => true, 'users' => [], 'missing' => [self::ALICE]]),
             '*/api/v1/time-together' => $this->together([]),
         ]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $this->assertSame('Alice', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->display_name);
     }
@@ -276,96 +275,72 @@ class VrcxIntegrationTest extends TestCase
             '*/api/v1/time-together' => $this->together([$this->interval('2026-10-01T10:00:00.000Z', 5)]),
         ]);
         $service = app(VrcxSyncService::class);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
         $this->assertSame(2, ConnectionVrchatProfile::count());
 
         // Through the model: a bulk update() would bypass the encrypted cast.
         ConnectionAttributeValue::where('connection_id', $connection->id)->sole()->update(['identifier_list_value' => [self::BOB]]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->assertSame([self::BOB], ConnectionVrchatProfile::all()->pluck('vrchat_user_id')->all());
         $this->assertSame(1, ConnectionVrchatStay::count());
     }
 
-    /** The 32-byte key of this credential as the browser would send it with a request (base64). */
-    private const CK = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=';
-
-    private function sealedCredentials(string $url = 'https://vrcx.example.test', string $key = 'vrcx_key_secret'): string
+    public function test_saving_stores_only_a_sealed_blob_the_server_cannot_open_on_its_own(): void
     {
-        return SealedCredential::sealJson(['base_url' => $url, 'api_key' => $key], self::CK);
-    }
+        $user = User::factory()->create();
+        $this->fakeSpec();
 
-    public function test_opting_in_stores_only_a_sealed_blob_and_drops_the_server_encrypted_copies(): void
-    {
-        [$user] = $this->configuredOwner();
-
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK])
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test/api/v1/openapi.json', 'vrcx_k1'))
             ->assertRedirect()->assertSessionHasNoErrors();
 
-        $row = DB::table('users')->where('id', $user->id)->first();
-        $this->assertNull($row->vrcx_base_url);
-        $this->assertNull($row->vrcx_api_key);
-        $this->assertStringNotContainsString('vrcx_key_secret', (string) $row->vrcx_credentials_ciphertext);
-        $this->assertSame(['base_url' => 'https://vrcx.example.test', 'api_key' => 'vrcx_key_secret'], SealedCredential::openJson($row->vrcx_credentials_ciphertext, self::CK));
+        $blob = (string) DB::table('users')->where('id', $user->id)->value('vrcx_credentials_ciphertext');
+        $this->assertStringNotContainsString('vrcx_k1', $blob);
+        $this->assertStringNotContainsString('vrcx.example.test', $blob);
+        // The pasted spec URL is normalised before it is checked; the browser's blob is stored as it sent it.
+        $this->assertSame(['base_url' => 'https://vrcx.example.test/api/v1/openapi.json', 'api_key' => 'vrcx_k1'], $this->openVrcx($user));
         $this->assertArrayNotHasKey('vrcx_credentials_ciphertext', $user->refresh()->toArray());
+        $this->assertFalse(Schema::hasColumn('users', 'vrcx_api_key'));
+        $this->assertFalse(Schema::hasColumn('users', 'vrcx_base_url'));
     }
 
-    public function test_a_sealed_server_address_gets_the_same_safety_check_as_a_plain_one(): void
+    public function test_the_sealed_server_address_gets_the_safety_check_and_a_wrong_key_is_refused(): void
     {
-        [$user] = $this->configuredOwner();
+        $user = User::factory()->create();
 
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials('http://127.0.0.1:8080'), 'credential_key' => self::CK])
-            ->assertSessionHasErrors('vrcx_base_url');
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => str_repeat('B', 43).'='])
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('http://127.0.0.1:8080'))->assertSessionHasErrors('vrcx_base_url');
+        $this->actingAs($user)->patch('/settings/vrcx', ['credential_key' => str_repeat('B', 43).'='] + $this->sealedPayload())
             ->assertSessionHasErrors('vrcx_credentials_ciphertext');
 
         $this->assertNull($user->refresh()->vrcx_credentials_ciphertext);
-        $this->assertSame('vrcx_key_secret', $user->vrcx_api_key);
     }
 
-    public function test_sealed_credentials_sync_only_with_the_credential_key_and_never_in_the_background(): void
+    public function test_syncing_needs_the_credential_key_of_a_request(): void
     {
-        Queue::fake();
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, self::ALICE);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
-        $user->refresh();
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60)]);
-
-        app(VrcxSyncService::class)->maybeQueue($user);
-        Queue::assertNothingPushed();
 
         $this->actingAs($user)->postJson('/settings/vrcx/sync')->assertStatus(422)
             ->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'));
         $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => str_repeat('B', 43).'='])->assertStatus(422);
         $this->assertSame(0, ConnectionVrchatProfile::where('connection_id', $connection->id)->count());
+        $this->assertNotNull($user->refresh()->vrcx_credentials_ciphertext, 'a locked vault must not cost the owner the connection');
 
-        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::CK])->assertOk()->assertJson(['sealed' => true]);
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::VRCX_CK])->assertOk()->assertJson(['sealed' => true]);
         $this->assertSame('Alice', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->display_name);
     }
 
-    public function test_changing_other_settings_keeps_sealed_credentials_and_opting_out_restores_server_encrypted_ones(): void
+    public function test_changing_other_settings_keeps_the_sealed_credentials_and_plain_values_are_ignored(): void
     {
         [$user, $definition] = $this->configuredOwner();
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
-        $blob = $user->refresh()->vrcx_credentials_ciphertext;
+        $blob = $user->vrcx_credentials_ciphertext;
 
-        // A plain value sent to a sealed account is ignored, not stored.
         $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://evil.example.test', 'vrcx_api_key' => 'plain', 'vrchat_user_id_definition_id' => $definition->id])->assertRedirect();
+
         $user->refresh();
         $this->assertSame($blob, $user->vrcx_credentials_ciphertext);
-        $this->assertNull($user->vrcx_base_url);
-        $this->assertNull($user->vrcx_api_key);
-
-        $this->fakeSpec();
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_unseal' => true, 'vrcx_base_url' => 'https://vrcx.example.test', 'vrcx_api_key' => 'plain-again'])->assertRedirect()->assertSessionHasNoErrors();
-        $user->refresh();
-        $this->assertNull($user->vrcx_credentials_ciphertext);
-        $this->assertSame('plain-again', $user->vrcx_api_key);
-
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_credentials_ciphertext' => $this->sealedCredentials(), 'credential_key' => self::CK]);
-        $this->actingAs($user)->delete('/settings/vrcx')->assertRedirect();
-        $this->assertNull($user->refresh()->vrcx_credentials_ciphertext);
+        $this->assertSame(['base_url' => 'https://vrcx.example.test', 'api_key' => 'vrcx_key_secret'], $this->openVrcx($user));
     }
 
     public function test_everything_stored_is_encrypted_at_rest(): void
@@ -373,12 +348,12 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60)]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $dump = json_encode([
             DB::table('connection_vrchat_profiles')->get(),
             DB::table('connection_vrchat_stays')->get(),
-            DB::table('users')->where('id', $user->id)->get(['vrcx_base_url', 'vrcx_api_key']),
+            DB::table('users')->where('id', $user->id)->get(['vrcx_credentials_ciphertext']),
         ]);
 
         foreach ([self::ALICE, 'Alice', 'img.test', '2026-10-01', 'vrcx_key_secret', 'vrcx.example.test'] as $plain) {
@@ -394,7 +369,7 @@ class VrcxIntegrationTest extends TestCase
         $theirConnection = $this->link($theirs, $theirDefinition, [self::BOB]);
         $this->fakeVrcx([]);
 
-        app(VrcxSyncService::class)->sync($mine);
+        app(VrcxSyncService::class)->sync($mine, self::VRCX_CK);
 
         $this->assertSame(0, ConnectionVrchatProfile::where('connection_id', $theirConnection->id)->count());
         Http::assertNotSent(fn ($r) => str_contains($r->url(), 'b0'));
@@ -409,7 +384,7 @@ class VrcxIntegrationTest extends TestCase
             $this->freshHttp()->fake(['*' => Http::response(['ok' => false, 'error' => 'vrcx_key_secret'], $status)]);
 
             try {
-                app(VrcxSyncService::class)->sync($user);
+                app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
                 $this->fail('expected a VrcxException');
             } catch (VrcxException $e) {
                 $this->assertStringContainsString($expected, $e->getMessage());
@@ -424,31 +399,7 @@ class VrcxIntegrationTest extends TestCase
     {
         $this->expectException(VrcxException::class);
 
-        app(VrcxSyncService::class)->sync(User::factory()->create());
-    }
-
-    public function test_the_connections_page_queues_a_sync_only_when_stale_and_only_once_per_cooldown(): void
-    {
-        Queue::fake();
-        [$user] = $this->configuredOwner();
-
-        $this->actingAs($user)->get('/dashboard/connections')->assertOk();
-        $this->actingAs($user)->get('/dashboard/connections')->assertOk();
-        Queue::assertPushed(SyncVrcxData::class, 1);
-
-        Cache::flush();
-        $user->forceFill(['vrcx_synced_at' => now()->subMinute()])->save();
-        $this->actingAs($user)->get('/dashboard/connections')->assertOk();
-        Queue::assertPushed(SyncVrcxData::class, 1);
-    }
-
-    public function test_an_unconfigured_owner_is_never_synced(): void
-    {
-        Queue::fake();
-
-        $this->actingAs(User::factory()->create())->get('/dashboard/connections')->assertOk();
-
-        Queue::assertNothingPushed();
+        app(VrcxSyncService::class)->sync(User::factory()->create(), self::VRCX_CK);
     }
 
     /** @param array<string, mixed> $override */
@@ -488,19 +439,19 @@ class VrcxIntegrationTest extends TestCase
                 ])]);
             }
 
-            $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])
-                ->assertSessionHasErrors('vrcx_base_url');
-            $this->assertStringContainsString($message, session('errors')->first('vrcx_base_url'), $name);
-            $this->assertNull($user->refresh()->vrcx_base_url, $name);
+            $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))
+                ->assertSessionHasErrors('vrcx_credentials_ciphertext');
+            $this->assertStringContainsString($message, session('errors')->first('vrcx_credentials_ciphertext'), $name);
+            $this->assertNull($user->refresh()->vrcx_credentials_ciphertext, $name);
         }
 
         $this->freshHttp()->fake(['*/api/v1/openapi.json' => Http::response('<html>nope</html>', 200)]);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])
-            ->assertSessionHasErrors('vrcx_base_url');
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))
+            ->assertSessionHasErrors('vrcx_credentials_ciphertext');
 
         $this->freshHttp()->fake(['*/api/v1/openapi.json' => fn () => throw new ConnectionException('down')]);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])
-            ->assertSessionHasErrors('vrcx_base_url');
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))
+            ->assertSessionHasErrors('vrcx_credentials_ciphertext');
     }
 
     public function test_an_unchanged_url_is_not_probed_again(): void
@@ -508,35 +459,26 @@ class VrcxIntegrationTest extends TestCase
         [$user] = $this->configuredOwner();
         $this->freshHttp()->fake();
 
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test/api/v1', 'vrcx_api_key' => 'new'])
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test/api/v1', 'new'))
             ->assertSessionHasNoErrors();
 
         Http::assertNothingSent();
     }
 
-    public function test_settings_save_normalizes_the_url_keeps_the_key_when_blank_and_never_returns_it(): void
+    public function test_the_settings_page_never_gets_the_url_or_key_only_the_blob_and_the_field(): void
     {
         $user = User::factory()->create();
         $definition = $this->definition($user, 'identifier');
         $this->fakeSpec();
 
-        $this->actingAs($user)->patch('/settings/vrcx', [
-            'vrcx_base_url' => 'https://vrcx.example.test/api/v1/openapi.json',
-            'vrcx_api_key' => 'vrcx_k1',
-            'vrchat_user_id_definition_id' => $definition->id,
-        ])->assertRedirect();
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test', 'vrcx_k1', ['vrchat_user_id_definition_id' => $definition->id]))->assertRedirect();
 
-        $user->refresh();
-        $this->assertSame('https://vrcx.example.test', $user->vrcx_base_url);
-        $this->assertSame('vrcx_k1', $user->vrcx_api_key);
-        $this->assertSame($definition->id, $user->vrchat_user_id_definition_id);
-
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_api_key' => ''])->assertRedirect();
-        $this->assertSame('vrcx_k1', $user->refresh()->vrcx_api_key);
-
+        $this->assertSame($definition->id, $user->refresh()->vrchat_user_id_definition_id);
         $this->actingAs($user)->get('/settings')->assertInertia(fn ($page) => $page
-            ->where('vrcx.api_key', 'vrcx_k1')
-            ->where('vrcx.base_url', 'https://vrcx.example.test')
+            ->where('vrcx.sealed', true)
+            ->where('vrcx.credentials_ciphertext', $user->vrcx_credentials_ciphertext)
+            ->missing('vrcx.api_key')
+            ->missing('vrcx.base_url')
             ->has('vrchatIdDefinitions', 1));
     }
 
@@ -570,13 +512,12 @@ class VrcxIntegrationTest extends TestCase
         $user->forceFill(['vrcx_synced_at' => now()])->save();
         $this->fakeSpec();
 
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://other.example.test'])->assertRedirect();
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://other.example.test'))->assertRedirect();
         $this->assertNull($user->refresh()->vrcx_synced_at);
 
         $this->actingAs($user)->delete('/settings/vrcx')->assertRedirect();
         $user->refresh();
-        $this->assertNull($user->vrcx_api_key);
-        $this->assertNull($user->vrcx_base_url);
+        $this->assertNull($user->vrcx_credentials_ciphertext);
     }
 
     public function test_sync_now_reports_the_summary_or_a_readable_error(): void
@@ -585,13 +526,13 @@ class VrcxIntegrationTest extends TestCase
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60)]);
 
-        $this->actingAs($user)->postJson('/settings/vrcx/sync')
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::VRCX_CK])
             ->assertOk()
             ->assertJsonPath("profiles.{$connection->id}.0.display_name", 'Alice')
             ->assertJsonPath("profiles.{$connection->id}.0.total_ms", 3600000);
 
         $this->freshHttp()->fake(['*' => Http::response([], 401)]);
-        $this->actingAs($user)->postJson('/settings/vrcx/sync')->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'API key'));
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::VRCX_CK])->assertUnprocessable()->assertJsonPath('message', fn ($m) => str_contains($m, 'API key'));
     }
 
     /**
@@ -626,7 +567,7 @@ class VrcxIntegrationTest extends TestCase
         $other = $this->link($user, $definition, ['usr_00000000-0000-0000-0000-0000000000c0']);
         $this->fakeVrcxSingleUsers([self::ALICE => $this->aliceUser(['note' => 'met at a meetup'])]);
 
-        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$mine->id}/vrchat/sync")
+        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$mine->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])
             ->assertOk()
             ->assertJsonPath("profiles.{$mine->id}.0.display_name", 'Alice');
 
@@ -651,7 +592,7 @@ class VrcxIntegrationTest extends TestCase
             fn ($request) => Http::response(['ok' => false, 'error' => 'Internal error'], 500),
         );
 
-        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync")->assertOk();
+        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])->assertOk();
 
         $this->assertSame(['Alice', 'Bob'], ConnectionVrchatProfile::where('connection_id', $connection->id)->get()->pluck('display_name')->sort()->values()->all());
         $this->assertCount(1, $response->json('warnings'));
@@ -664,10 +605,10 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcxSingleUsers([self::ALICE => $this->aliceUser()]);
-        $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync")->assertOk();
+        $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])->assertOk();
 
         $this->fakeVrcxSingleUsers(fn ($request) => Http::response(['ok' => false, 'error' => 'Internal error'], 500));
-        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync")->assertOk();
+        $response = $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])->assertOk();
 
         $this->assertSame('Alice', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->display_name);
         $this->assertStringContainsString('the previous ones were kept', $response->json('warnings.0'));
@@ -680,7 +621,7 @@ class VrcxIntegrationTest extends TestCase
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcxSingleUsers(fn ($request) => Http::response(['ok' => false, 'error' => 'Unauthorized'], 401));
 
-        $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync")
+        $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])
             ->assertUnprocessable()
             ->assertJsonPath('message', fn ($message) => str_contains($message, 'API key') && ! str_contains($message, 'usr_'));
     }
@@ -722,7 +663,7 @@ class VrcxIntegrationTest extends TestCase
         [$stranger, $strangerDefinition] = $this->configuredOwner();
         $theirs = $this->link($stranger, $strangerDefinition, [self::ALICE]);
 
-        $this->actingAs($user)->postJson("/dashboard/connections/{$theirs->id}/vrchat/sync")->assertNotFound();
+        $this->actingAs($user)->postJson("/dashboard/connections/{$theirs->id}/vrchat/sync", ['credential_key' => self::VRCX_CK])->assertNotFound();
     }
 
     public function test_stays_are_listed_newest_first_and_only_for_my_own_connection(): void
@@ -730,7 +671,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 5), $this->interval('2026-10-03T10:00:00.000Z', 7)]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $this->actingAs($user)->getJson("/dashboard/connections/{$connection->id}/vrchat/stays")
             ->assertOk()
@@ -745,7 +686,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeVrcx([$this->interval('2026-10-01T10:00:00.000Z', 60)]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $files = [];
         $zip = \Mockery::mock(ZipStream::class);
@@ -763,8 +704,10 @@ class VrcxIntegrationTest extends TestCase
         $stays = json_decode($files['connections/vrchat-stays.json'], true);
         $this->assertSame(3600000, $stays['records'][0]['duration_ms']);
 
+        // The address and key are sealed in the browser: there is nothing of them for the server to export.
         $this->assertStringNotContainsString('vrcx_key_secret', implode("\n", $files));
-        $this->assertSame('https://vrcx.example.test', json_decode($files['account/profile.json'], true)['records'][0]['vrcx_base_url']);
+        $this->assertStringNotContainsString($user->vrcx_credentials_ciphertext, implode("\n", $files));
+        $this->assertArrayNotHasKey('vrcx_base_url', json_decode($files['account/profile.json'], true)['records'][0]);
     }
 
     public function test_a_cloudflare_block_is_reported_as_a_firewall_not_a_missing_api_or_a_bad_key(): void
@@ -773,15 +716,15 @@ class VrcxIntegrationTest extends TestCase
         $blocked = fn () => Http::response('<html><title>Attention Required! | Cloudflare</title></html>', 403, ['Server' => 'cloudflare', 'cf-mitigated' => 'challenge']);
 
         $this->freshHttp()->fake(['*/api/v1/openapi.json' => $blocked]);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])->assertSessionHasErrors('vrcx_base_url');
-        $this->assertStringContainsString('firewall', session('errors')->first('vrcx_base_url'));
-        $this->assertStringNotContainsString('no VRCX API', session('errors')->first('vrcx_base_url'));
+        $this->actingAs($user)->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))->assertSessionHasErrors('vrcx_credentials_ciphertext');
+        $this->assertStringContainsString('firewall', session('errors')->first('vrcx_credentials_ciphertext'));
+        $this->assertStringNotContainsString('no VRCX API', session('errors')->first('vrcx_credentials_ciphertext'));
 
         [$owner, $definition] = $this->configuredOwner();
         $this->link($owner, $definition, [self::ALICE]);
         $this->freshHttp()->fake(['*' => $blocked]);
         try {
-            app(VrcxSyncService::class)->sync($owner);
+            app(VrcxSyncService::class)->sync($owner, self::VRCX_CK);
             $this->fail('expected a VrcxException');
         } catch (VrcxException $e) {
             $this->assertStringContainsString('firewall', $e->getMessage());
@@ -796,15 +739,15 @@ class VrcxIntegrationTest extends TestCase
 
         $this->freshHttp()->fake(['*' => Http::response(['ok' => false, 'error' => 'Key lacks the required scope'], 403, ['Server' => 'cloudflare'])]);
         try {
-            app(VrcxSyncService::class)->sync($owner);
+            app(VrcxSyncService::class)->sync($owner, self::VRCX_CK);
             $this->fail('expected a VrcxException');
         } catch (VrcxException $e) {
             $this->assertStringContainsString('scope', $e->getMessage());
         }
 
         $this->freshHttp()->fake(['*/api/v1/openapi.json' => Http::response('nope', 403)]);
-        $this->actingAs(User::factory()->create())->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])->assertSessionHasErrors('vrcx_base_url');
-        $this->assertStringContainsString('HTTP 403', session('errors')->first('vrcx_base_url'));
+        $this->actingAs(User::factory()->create())->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))->assertSessionHasErrors('vrcx_credentials_ciphertext');
+        $this->assertStringContainsString('HTTP 403', session('errors')->first('vrcx_credentials_ciphertext'));
     }
 
     public function test_the_discord_field_must_be_my_own_identifier_or_list_field_and_not_the_vrchat_one(): void
@@ -859,7 +802,7 @@ class VrcxIntegrationTest extends TestCase
         ]);
 
         $withDiscord('123456789012345678');
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->assertSame('123456789012345678', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->discord_id);
         $this->assertStringNotContainsString('123456789012345678', (string) DB::table('connection_vrchat_profiles')->value('discord_id'));
@@ -868,13 +811,13 @@ class VrcxIntegrationTest extends TestCase
         // VRCX no longer reports one (null, empty, or junk): the stored id stays.
         foreach ([null, '', 'not-a-snowflake'] as $nothing) {
             $withDiscord($nothing);
-            $service->sync($user->refresh());
+            $service->sync($user->refresh(), self::VRCX_CK);
             $this->assertSame('123456789012345678', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->discord_id);
         }
 
         // A different id replaces it.
         $withDiscord('987654321098765432');
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame('987654321098765432', ConnectionVrchatProfile::where('connection_id', $connection->id)->sole()->discord_id);
     }
 
@@ -918,7 +861,7 @@ class VrcxIntegrationTest extends TestCase
         $service = app(VrcxSyncService::class);
 
         $this->fakeNotes([self::ALICE => "  Met at the fox meetup\nlikes tea  "]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $profile = ConnectionVrchatProfile::where('connection_id', $connection->id)->sole();
         $this->assertSame("Met at the fox meetup\nlikes tea", $profile->vrchat_note);
@@ -927,7 +870,7 @@ class VrcxIntegrationTest extends TestCase
 
         // A sync where no note comes back (no notes:read scope, or the note was removed) changes nothing.
         $this->fakeNotes([self::ALICE => null]);
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame("Met at the fox meetup\nlikes tea", $profile->refresh()->vrchat_note);
     }
 
@@ -937,7 +880,7 @@ class VrcxIntegrationTest extends TestCase
         $connection = $this->link($user, $definition, [self::ALICE]);
         $service = app(VrcxSyncService::class);
         $this->fakeNotes([self::ALICE => 'Likes tea']);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->actingAs($user)->postJson('/dashboard/vrchat/notes/imported', ['imported' => [
             ['connection_id' => $connection->id, 'vrchat_user_id' => strtoupper(self::ALICE), 'note' => ' Likes tea '],
@@ -950,12 +893,12 @@ class VrcxIntegrationTest extends TestCase
         $this->assertNull($service->summary($user->refresh())['profiles'][$connection->id][0]['note']);
 
         // The same note comes back from VRCX on every sync: it is not stored, so not offered, again.
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertNull($profile->refresh()->vrchat_note);
 
         // A note that was changed in VRChat is offered once more.
         $this->fakeNotes([self::ALICE => 'Likes tea and cake']);
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame('Likes tea and cake', $profile->refresh()->vrchat_note);
     }
 
@@ -964,7 +907,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeNotes([self::ALICE => 'The new note']);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         // The browser merged an older version of the note.
         $this->actingAs($user)->postJson('/dashboard/vrchat/notes/imported', ['imported' => [
@@ -984,7 +927,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $this->link($user, $definition, [self::ALICE]);
         $this->fakeNotes([self::ALICE => 'Waiting note']);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $files = [];
         $zip = \Mockery::mock(ZipStream::class);
@@ -1036,9 +979,9 @@ class VrcxIntegrationTest extends TestCase
         $this->fakeDiscord(self::DISCORD);
         $service = app(VrcxSyncService::class);
 
-        $service->sync($user->refresh());
-        $service->sync($user->refresh());
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
+        $service->sync($user->refresh(), self::VRCX_CK);
+        $service->sync($user->refresh(), self::VRCX_CK);
 
         $this->assertSame(['alt#0001', self::DISCORD], $this->discordValue($connection, $field), 'appended once, nothing removed');
     }
@@ -1052,14 +995,14 @@ class VrcxIntegrationTest extends TestCase
         $this->fakeDiscord(self::DISCORD);
         $service = app(VrcxSyncService::class);
 
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame(self::DISCORD, $this->discordValue($empty, $field));
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame(self::DISCORD, $this->discordValue($empty, $field));
 
         $typed = $this->link($user, $definition, [self::ALICE]);
         ConnectionAttributeValue::create(['connection_id' => $typed->id, 'attribute_definition_id' => $field->id, 'identifier_value' => 'typed by hand']);
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame('typed by hand', $this->discordValue($typed, $field), 'a value someone entered is never replaced');
     }
 
@@ -1068,7 +1011,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeDiscord(self::DISCORD);
-        app(VrcxSyncService::class)->sync($user);   // learns the id; no Discord field chosen yet
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);   // learns the id; no Discord field chosen yet
         $field = $this->definition($user, 'identifier');
         $this->assertNull($this->discordValue($connection, $field));
 
@@ -1083,7 +1026,7 @@ class VrcxIntegrationTest extends TestCase
         // Emptied again, and VRCX reports no Discord ID this time: the next sync still fills it from the stored one.
         ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $field->id)->delete();
         $this->fakeDiscord(null);
-        app(VrcxSyncService::class)->sync($user->refresh());
+        app(VrcxSyncService::class)->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame(self::DISCORD, $this->discordValue($connection, $field));
     }
 
@@ -1092,7 +1035,7 @@ class VrcxIntegrationTest extends TestCase
         [$user, $definition] = $this->configuredOwner();
         $connection = $this->link($user, $definition, [self::ALICE]);
         $this->fakeDiscord(self::DISCORD);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
         $this->assertSame(0, ConnectionAttributeValue::where('connection_id', $connection->id)->count() - 1, 'only the VRChat id value exists');
 
         // Another owner choosing a Discord field never touches this owner's connections.
@@ -1101,22 +1044,6 @@ class VrcxIntegrationTest extends TestCase
         $other->forceFill(['discord_user_id_definition_id' => $otherField->id])->save();
         $this->assertSame(0, app(VrcxSyncService::class)->backfillDiscordField($other->refresh()));
         $this->assertSame(0, ConnectionAttributeValue::where('attribute_definition_id', $otherField->id)->count());
-    }
-
-    public function test_saving_a_connection_fills_the_discord_field_too(): void
-    {
-        [$user, $definition] = $this->configuredOwner();
-        $field = $this->definition($user, 'identifier_list');
-        $user->forceFill(['discord_user_id_definition_id' => $field->id])->save();
-        $connection = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
-        $this->fakeDiscord(self::DISCORD);
-
-        $response = $this->actingAs($user->refresh())->patchJson("/dashboard/connections/{$connection->id}", ['attribute_values' => [
-            ['attribute_definition_id' => $definition->id, 'identifier_list_value' => [self::ALICE]],
-        ]])->assertOk();
-
-        $this->assertSame([self::DISCORD], $this->discordValue($connection, $field));
-        $this->assertContains(self::DISCORD, collect($response->json('attribute_values'))->firstWhere('attribute_definition_id', $field->id)['identifier_list_value']);
     }
 
     public function test_a_server_error_names_the_request_and_what_vrcx_said_without_ever_leaking_the_key(): void
@@ -1130,7 +1057,7 @@ class VrcxIntegrationTest extends TestCase
         ]);
 
         try {
-            app(VrcxSyncService::class)->sync($user);
+            app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
             $this->fail('expected a VrcxException');
         } catch (VrcxException $e) {
             $this->assertStringContainsString('POST /api/v1/time-together', $e->getMessage());
@@ -1142,7 +1069,7 @@ class VrcxIntegrationTest extends TestCase
         // Without any text from VRCX the message still names the request.
         $this->freshHttp()->fake(['*' => Http::response('Internal Server Error', 500)]);
         try {
-            app(VrcxSyncService::class)->sync($user);
+            app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
             $this->fail('expected a VrcxException');
         } catch (VrcxException $e) {
             $this->assertMatchesRegularExpression('/answered POST \/api\/v1\/time-together with HTTP 500\.$/', $e->getMessage());
@@ -1176,7 +1103,7 @@ class VrcxIntegrationTest extends TestCase
         $this->fakeUsersFailing();
 
         $service = app(VrcxSyncService::class);
-        $this->assertTrue($service->sync($user));
+        $this->assertTrue($service->sync($user, self::VRCX_CK));
 
         $warnings = $service->warnings();
         $this->assertCount(1, $warnings);
@@ -1197,7 +1124,7 @@ class VrcxIntegrationTest extends TestCase
         $this->expectException(VrcxException::class);
         $this->expectExceptionMessage('rejected the API key');
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
     }
 
     public function test_the_sync_endpoint_hands_the_warnings_to_the_page(): void
@@ -1206,7 +1133,7 @@ class VrcxIntegrationTest extends TestCase
         $this->linkMany($user, $definition, 3);
         $this->fakeUsersFailing();
 
-        $this->actingAs($user)->postJson('/settings/vrcx/sync')
+        $this->actingAs($user)->postJson('/settings/vrcx/sync', ['credential_key' => self::VRCX_CK])
             ->assertOk()
             ->assertJsonPath('ran', true)
             ->assertJsonPath('warnings.0', fn ($w) => str_contains($w, 'Internal error.'));

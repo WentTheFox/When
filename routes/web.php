@@ -18,7 +18,6 @@ use App\Http\Controllers\Dashboard\ConnectionSourceController;
 use App\Http\Controllers\Dashboard\DiscordController;
 use App\Http\Controllers\Dashboard\ListOrderController;
 use App\Http\Controllers\Dashboard\PasskeyController;
-use App\Http\Controllers\Dashboard\SealedCredentialsController;
 use App\Http\Controllers\Dashboard\SettingsController;
 use App\Http\Controllers\Dashboard\SleepExceptionController;
 use App\Http\Controllers\Dashboard\SteamController;
@@ -221,11 +220,6 @@ Route::middleware('auth')->group(function () {
         ->name('dashboard.connections.vrchat.stays');
 
     // Discord: OAuth2 grant, manual sync, and the friends waiting to be linked to connections.
-    // Credentials connected before sealing existed move to the browser-sealed form on the owner's next unlock.
-    Route::post('/settings/credentials/legacy', [SealedCredentialsController::class, 'legacy'])
-        ->middleware('throttle:6,10')->name('settings.credentials.legacy');
-    Route::put('/settings/credentials/sealed', [SealedCredentialsController::class, 'seal'])
-        ->middleware('throttle:6,10')->name('settings.credentials.seal');
     Route::get('/settings/discord/connect', [DiscordController::class, 'connect'])->name('settings.discord.connect');
     Route::get('/settings/discord/callback', [DiscordController::class, 'callback'])->name('settings.discord.callback');
     Route::post('/settings/discord/seal', [DiscordController::class, 'seal'])

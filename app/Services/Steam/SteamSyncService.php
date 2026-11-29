@@ -2,7 +2,6 @@
 
 namespace App\Services\Steam;
 
-use App\Jobs\SyncSteamFriends;
 use App\Models\ConnectionAttributeValue;
 use App\Models\SteamFriend;
 use App\Models\User;
@@ -20,19 +19,13 @@ use Illuminate\Support\Str;
  * login for this: every owner supplies their own Web API key (steamcommunity.com/dev/apikey), kept APP_KEY-encrypted
  * and decrypted only inside a call to Steam. The friends list must be public, which Steam enforces.
  *
- * Same two ways in as Discord and Telegram: the owner's "Sync now" (full: also refreshes names and avatars of
- * everyone already tracked), and a background sync queued by request traffic (see maybeQueue) that only adds people
- * not tracked at all yet. Every friend is remembered, so deleting a connection never turns its friend "new" again,
+ * One way in, like Discord and Telegram: the owner's "Sync now" (it also refreshes names and avatars of everyone
+ * already tracked). The key is sealed in the browser (§0.1), so a sync only runs on a request that carries the key,
+ * never in the background. Every friend is remembered, so deleting a connection never turns its friend "new" again,
  * and a sync never deletes anything, not even someone who has since unfriended the owner.
  */
 class SteamSyncService
 {
-    /** An automatic sync is queued when the last one is older than this. */
-    public const STALE_AFTER_MINUTES = 30;
-
-    /** After an attempt (success or not), no automatic retry for this long. */
-    private const AUTO_COOLDOWN_MINUTES = 10;
-
     /** How long a half-finished sign-in (key stored, Steam not yet visited) is kept. */
     private const OPENID_TTL_MINUTES = 10;
 
@@ -43,26 +36,21 @@ class SteamSyncService
         return $this->hasKey($user) && $user->steam_id !== null;
     }
 
-    /** A key is stored, sealed in the browser (§0.1) or, for an owner who has not moved it over yet, server-encrypted. */
+    /** The key is stored sealed in the browser (§0.1): the server cannot open it without the key a request carries. */
     public function hasKey(User $user): bool
-    {
-        return $user->steam_api_key_ciphertext !== null || $user->steam_api_key !== null;
-    }
-
-    public function isSealed(User $user): bool
     {
         return $user->steam_api_key_ciphertext !== null;
     }
 
     /**
-     * The API key for this request: opened with the credential key the browser sent, or the legacy server-encrypted one.
+     * The API key for this request, opened with the credential key the browser sent.
      *
      * @throws SteamException
      */
     private function keyFor(User $user, ?string $credentialKey): string
     {
         if ($user->steam_api_key_ciphertext === null) {
-            return (string) $user->steam_api_key;
+            throw new SteamException('Connect your Steam account in Settings first.');
         }
 
         if ($credentialKey === null || $credentialKey === '') {
@@ -79,21 +67,6 @@ class SteamSyncService
     public function isConfigured(User $user): bool
     {
         return $this->isConnected($user) && $user->steam_user_id_definition_id !== null;
-    }
-
-    /** Queues a background sync (new people only) if this owner's friends list is stale and nobody tried recently. */
-    public function maybeQueue(User $user): void
-    {
-        // A sealed key cannot be opened without the owner present: no background sync for it.
-        if (! $this->isConfigured($user) || $this->isSealed($user)) {
-            return;
-        }
-
-        $stale = $user->steam_synced_at === null || $user->steam_synced_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
-
-        if ($stale && Cache::add("steam-auto-sync:{$user->id}", 1, now()->addMinutes(self::AUTO_COOLDOWN_MINUTES))) {
-            SyncSteamFriends::dispatch($user->id);
-        }
     }
 
     /**
@@ -150,8 +123,6 @@ class SteamSyncService
 
         $user->forceFill([
             'steam_api_key_ciphertext' => $sealedKey,
-            // The server-encrypted copy is gone for good: only the browser can open the key now.
-            'steam_api_key' => null,
             'steam_id' => $id,
             'steam_account_name' => $me['name'],
             'steam_synced_at' => null,
@@ -190,7 +161,6 @@ class SteamSyncService
 
         $user->forceFill([
             'steam_id' => $id,
-            'steam_api_key' => null,
             'steam_api_key_ciphertext' => null,
             'steam_account_name' => null,
             'steam_synced_at' => null,
@@ -286,7 +256,7 @@ class SteamSyncService
         $linked = array_flip($this->linkedIds($user));
         $known = SteamFriend::where('user_id', $user->id)->get()->keyBy('steam_user_id_hash');
 
-        // A background sync only needs names for people it hasn't seen.
+        // An only-new sync needs names only for people it hasn't seen.
         $wanted = array_values(array_filter(
             array_map('strval', array_keys($friends)),
             fn (string $id) => ! $onlyNew || ! $known->has(SteamUserId::hash($id)),
@@ -450,7 +420,7 @@ class SteamSyncService
     /**
      * What the Connections and Settings pages show. Never the API key.
      *
-     * @return array{connected: bool, sealed: bool, legacy: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
+     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -460,10 +430,6 @@ class SteamSyncService
 
         return [
             'connected' => $this->isConnected($user),
-            // Sealed in the browser: syncing needs the vault unlocked (no automatic background sync).
-            'sealed' => $this->isSealed($user),
-            // Still server-encrypted (connected before sealing existed): the browser should seal it on next unlock.
-            'legacy' => $user->steam_api_key !== null && $user->steam_api_key_ciphertext === null,
             'configured' => $this->isConfigured($user),
             'account_name' => $user->steam_account_name,
             'steam_id' => $user->steam_id,
@@ -481,7 +447,6 @@ class SteamSyncService
     private function forgetKey(User $user): void
     {
         $user->forceFill([
-            'steam_api_key' => null,
             'steam_api_key_ciphertext' => null,
             'steam_id' => null,
             'steam_account_name' => null,

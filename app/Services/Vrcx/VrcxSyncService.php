@@ -2,7 +2,6 @@
 
 namespace App\Services\Vrcx;
 
-use App\Jobs\SyncVrcxData;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
@@ -17,15 +16,14 @@ use App\Support\VrchatStayMerger;
 use App\Support\VrchatUserId;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\Log;
 
 /**
  * Pulls name/picture and time-together data from the owner's VRCX server for
  * every VRChat user id on their connections (the identifier / identifier_list
  * field selected in Settings) and stores it, §0.2 tier.
  *
- * Triggered by request traffic (see maybeQueue) or the owner's "Sync now", not
- * a cron sweep. Stays are upserted, never deleted by a sync, so totals keep
+ * Only ever runs on the owner's own request ("Sync now"): the server URL and key are
+ * sealed in their browser, so there is no background sync. Stays are upserted, never deleted by a sync, so totals keep
  * growing past VRCX's 90-day window; only a link that is no longer on any
  * connection has its cached data dropped.
  */
@@ -40,18 +38,12 @@ class VrcxSyncService
         return $this->warnings;
     }
 
-    /** An automatic sync is queued when the last one is older than this. */
-    public const STALE_AFTER_MINUTES = 15;
-
-    /** After an attempt (success or not), no automatic retry for this long. */
-    private const AUTO_COOLDOWN_MINUTES = 10;
-
     public function isConfigured(User $user): bool
     {
-        return $user->vrchat_user_id_definition_id !== null && ($this->isSealed($user) || VrcxClient::forUser($user) !== null);
+        return $user->vrchat_user_id_definition_id !== null && $this->isSealed($user);
     }
 
-    /** The owner chose to seal the server URL and key in the browser (§0.1): no background sync, the vault must be unlocked. */
+    /** The server URL and key are stored sealed in the browser (§0.1): the vault must be unlocked for every use. */
     public function isSealed(User $user): bool
     {
         return $user->vrcx_credentials_ciphertext !== null;
@@ -60,32 +52,21 @@ class VrcxSyncService
     /** @throws VrcxException */
     private function clientFor(User $user, int $timeout, ?string $credentialKey): ?VrcxClient
     {
-        if ($this->isSealed($user) && ($credentialKey === null || $credentialKey === '')) {
+        if (! $this->isSealed($user)) {
+            return null;
+        }
+
+        if ($credentialKey === null || $credentialKey === '') {
             throw new VrcxException('Unlock your vault to use your VRCX connection.');
         }
 
         $client = VrcxClient::forUser($user, $timeout, $credentialKey);
 
-        if ($client === null && $this->isSealed($user)) {
+        if ($client === null) {
             throw new VrcxException('Your vault could not unlock the VRCX connection. Save the server and key again in Settings.');
         }
 
         return $client;
-    }
-
-    /** Queues a background sync if this owner's data is stale and nobody tried recently. */
-    public function maybeQueue(User $user): void
-    {
-        // Sealed credentials cannot be opened without the owner present: no background sync for them.
-        if (! $this->isConfigured($user) || $this->isSealed($user)) {
-            return;
-        }
-
-        $stale = $user->vrcx_synced_at === null || $user->vrcx_synced_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
-
-        if ($stale && Cache::add("vrcx-auto-sync:{$user->id}", 1, now()->addMinutes(self::AUTO_COOLDOWN_MINUTES))) {
-            SyncVrcxData::dispatch($user->id);
-        }
     }
 
     /**
@@ -360,53 +341,6 @@ class VrcxSyncService
         if (! in_array($message, $this->warnings, true)) {
             $this->warnings[] = $message;
         }
-    }
-
-    /**
-     * Called when a connection is saved: fetches name, picture and time together for
-     * the VRChat ids it now holds, as part of the save, so a freshly entered id shows
-     * its profile straight away. Only does anything when the ids differ from what is
-     * cached, and never fails the save: a VRCX that is down or slow is logged and the
-     * next sync fills it in. Waits at most a few seconds.
-     */
-    public function syncConnection(User $user, Connection $connection): bool
-    {
-        $definitionId = $user->vrchat_user_id_definition_id;
-
-        // Best effort on a connection save, which does not carry the credential key: sealed ones are left to the card's own Sync button.
-        $client = $this->isSealed($user) ? null : VrcxClient::forUser($user, 8);
-
-        if ($client === null || $definitionId === null) {
-            return false;
-        }
-
-        $row = ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $definitionId)->first();
-        $ids = $row === null ? [] : $this->idsOf($row);
-
-        $wanted = array_map(VrchatUserId::hash(...), $ids);
-        $cached = ConnectionVrchatProfile::where('connection_id', $connection->id)->pluck('vrchat_user_id_hash')->all();
-
-        if (array_diff($wanted, $cached) === [] && array_diff($cached, $wanted) === []) {
-            return false;
-        }
-
-        try {
-            $profiles = $ids === [] ? [] : $client->users($ids);
-            $stays = $ids === [] ? [] : $client->timeTogether($ids);
-
-            foreach ($ids as $vrchatId) {
-                $this->store($user, $connection->id, $vrchatId, $profiles[$vrchatId] ?? null, $stays[$vrchatId] ?? []);
-            }
-        } catch (VrcxException $e) {
-            Log::warning('VRCX fetch on save failed: '.$e->getMessage());
-
-            return false;
-        } finally {
-            // Ids that are no longer on the connection lose their cached data, whatever happened above.
-            $this->prune($user, $ids === [] ? [] : [$connection->id => $ids], onlyConnection: $connection->id);
-        }
-
-        return true;
     }
 
     /**

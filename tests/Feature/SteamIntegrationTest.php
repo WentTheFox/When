@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\SyncSteamFriends;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
@@ -22,7 +21,6 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -62,8 +60,7 @@ class SteamIntegrationTest extends TestCase
         return ['api_key_ciphertext' => SealedCredential::seal($key, self::CK), 'credential_key' => self::CK];
     }
 
-    /** @param bool $legacy Connected before sealing existed: the key is still the server-encrypted one. */
-    private function owner(bool $connected = true, bool $legacy = false): User
+    private function owner(bool $connected = true): User
     {
         $user = User::factory()->create();
         $definition = ConnectionAttributeDefinition::create([
@@ -72,8 +69,7 @@ class SteamIntegrationTest extends TestCase
         $user->forceFill(['steam_user_id_definition_id' => $definition->id])->save();
 
         if ($connected) {
-            $key = $legacy ? ['steam_api_key' => self::KEY] : ['steam_api_key_ciphertext' => SealedCredential::seal(self::KEY, self::CK)];
-            $user->forceFill($key + ['steam_id' => self::ME, 'steam_account_name' => 'Owner'])->save();
+            $user->forceFill(['steam_api_key_ciphertext' => SealedCredential::seal(self::KEY, self::CK), 'steam_id' => self::ME, 'steam_account_name' => 'Owner'])->save();
         }
 
         return $user->refresh();
@@ -143,7 +139,6 @@ class SteamIntegrationTest extends TestCase
         $this->assertStringNotContainsString(self::KEY, (string) $raw);
         $this->assertStringNotContainsString(strtolower(self::KEY), (string) $raw);
         // Sealed in the browser: APP_KEY does not open it, only the credential key does.
-        $this->assertNull(DB::table('users')->where('id', $user->id)->value('steam_api_key'));
         // The blob is stored exactly as the browser sealed it (it upper-cases before sealing; this test sent lowercase).
         $this->assertSame(strtolower(self::KEY), SealedCredential::open($user->refresh()->steam_api_key_ciphertext, self::CK));
         $this->assertArrayNotHasKey('steam_api_key', $user->toArray());
@@ -319,39 +314,6 @@ class SteamIntegrationTest extends TestCase
         $this->actingAs($this->owner(connected: false))->postJson(route('settings.steam.sync'), ['credential_key' => self::CK])->assertStatus(422);
     }
 
-    public function test_a_stale_list_queues_a_background_sync_once_and_a_fresh_or_unconfigured_one_does_not(): void
-    {
-        Queue::fake();
-        $service = app(SteamSyncService::class);
-
-        $stale = $this->owner(legacy: true);
-        $service->maybeQueue($stale);
-        $service->maybeQueue($stale); // within the cooldown
-        Queue::assertPushed(SyncSteamFriends::class, 1);
-
-        Queue::fake();
-        $fresh = $this->owner(legacy: true);
-        $fresh->forceFill(['steam_synced_at' => now()->subMinutes(5)])->save();
-        $service->maybeQueue($fresh);
-        $service->maybeQueue($this->owner(connected: false));
-        // A sealed key cannot be opened without the owner present: nothing to run in the background.
-        $service->maybeQueue($this->owner());
-        Queue::assertNothingPushed();
-    }
-
-    public function test_the_connections_page_queues_the_sync(): void
-    {
-        Queue::fake();
-
-        $this->actingAs($this->owner(legacy: true))->get(route('dashboard.connections'))->assertOk();
-
-        Queue::assertPushed(SyncSteamFriends::class);
-
-        Queue::fake();
-        $this->actingAs($this->owner())->get(route('dashboard.connections'))->assertOk();
-        Queue::assertNothingPushed();
-    }
-
     public function test_pending_friends_are_listed_and_completing_links_or_dismisses_them(): void
     {
         $user = $this->owner();
@@ -463,7 +425,7 @@ class SteamIntegrationTest extends TestCase
 
         $props = $this->actingAs($user)->get(route('settings.edit'))->assertOk()->viewData('page')['props'];
 
-        $this->assertSame(['connected' => true, 'sealed' => true, 'legacy' => false, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
+        $this->assertSame(['connected' => true, 'sealed' => true, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
         $this->assertStringNotContainsString(self::KEY, json_encode($props));
     }
 

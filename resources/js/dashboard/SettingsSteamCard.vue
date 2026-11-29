@@ -199,8 +199,8 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
       you've chosen a highlight tokens field under Share links). After a rename the new name is added next to the old one, and nothing is ever removed.
     </p>
     <p class="small text-muted">
-      In the background, opening Connections only picks up <strong>new</strong> friends we are not tracking yet; it never refreshes anyone's
-      name or avatar. To refresh those, press <strong>Sync now</strong> here. Someone who unfriends you stays in the list: nothing is ever deleted.
+      <strong>Sync now</strong> picks up friends we are not tracking yet and refreshes names and avatars.
+      Someone who unfriends you stays in the list: nothing is ever deleted.
     </p>
     <div class="alert alert-warning small" role="note">
       <strong>You sign in through Steam, then bring your own Steam Web API key.</strong> The sign-in only proves which account is yours: Steam

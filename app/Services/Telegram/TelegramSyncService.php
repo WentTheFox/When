@@ -2,7 +2,6 @@
 
 namespace App\Services\Telegram;
 
-use App\Jobs\SyncTelegramContacts;
 use App\Models\ConnectionAttributeValue;
 use App\Models\TelegramFriend;
 use App\Models\User;
@@ -22,20 +21,13 @@ use Illuminate\Support\Facades\Log;
  * Telegram only lets a user account read contacts, so the owner logs in (phone, code, maybe a two-step
  * password) through the optional sidecar and the server keeps the resulting session encrypted.
  *
- * Same two ways in as Discord: the owner's "Sync now" (full: refreshes names and phone of everyone already
- * tracked), and a background sync queued by request traffic (see maybeQueue) that only adds people not tracked
- * at all yet. Both fill in profile photos that are still missing, which is additive: an existing photo is
- * never replaced. Every contact is remembered, so deleting a connection never turns its contact "new" again,
+ * One way in, the owner's "Sync now" (it refreshes names and phone of everyone already tracked): the session is
+ * sealed in the browser (§0.1), so a sync only runs on a request that carries the key, never in the background. It also
+ * fills in profile photos that are still missing, which is additive: an existing photo is never replaced. Every contact is remembered, so deleting a connection never turns its contact "new" again,
  * and a sync never deletes anything.
  */
 class TelegramSyncService
 {
-    /** An automatic sync is queued when the last one is older than this. */
-    public const STALE_AFTER_MINUTES = 30;
-
-    /** After an attempt (success or not), no automatic retry for this long. */
-    private const AUTO_COOLDOWN_MINUTES = 10;
-
     /** How long a half-finished login (code sent, not yet entered) is kept. */
     private const LOGIN_TTL_MINUTES = 10;
 
@@ -54,7 +46,7 @@ class TelegramSyncService
 
     public function isConnected(User $user): bool
     {
-        return $user->telegram_session_ciphertext !== null || $user->telegram_session !== null;
+        return $user->telegram_session_ciphertext !== null;
     }
 
     /** The session string is sealed in the browser (§0.1); otherwise it is still the server-encrypted one. */
@@ -64,14 +56,14 @@ class TelegramSyncService
     }
 
     /**
-     * The session for this request: opened with the credential key the browser sent, or the legacy server-encrypted one.
+     * The session for this request, opened with the credential key the browser sent.
      *
      * @throws TelegramException
      */
     private function sessionFor(User $user, ?string $credentialKey): string
     {
         if ($user->telegram_session_ciphertext === null) {
-            return (string) $user->telegram_session;
+            throw new TelegramException('Log in to Telegram in Settings first.');
         }
 
         if ($credentialKey === null || $credentialKey === '') {
@@ -98,21 +90,6 @@ class TelegramSyncService
     public function isConfigured(User $user): bool
     {
         return TelegramClient::isConfigured() && $this->isConnected($user) && $user->telegram_user_id_definition_id !== null;
-    }
-
-    /** Queues a background sync (new people only) if this owner's contact list is stale and nobody tried recently. */
-    public function maybeQueue(User $user): void
-    {
-        // A sealed session cannot be opened without the owner present: no background sync for it.
-        if (! $this->isConfigured($user) || $this->isSealed($user)) {
-            return;
-        }
-
-        $stale = $user->telegram_synced_at === null || $user->telegram_synced_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
-
-        if ($stale && Cache::add("telegram-auto-sync:{$user->id}", 1, now()->addMinutes(self::AUTO_COOLDOWN_MINUTES))) {
-            SyncTelegramContacts::dispatch($user->id);
-        }
     }
 
     /**
@@ -233,10 +210,8 @@ class TelegramSyncService
                 $this->addNameTokens($user);
             }
 
-            // Telegram hands back a rotated session: keep it in the same form it was stored in.
-            $user->forceFill($this->isSealed($user)
-                ? ['telegram_session_ciphertext' => $this->seal($session, $credentialKey), 'telegram_synced_at' => now()]
-                : ['telegram_session' => $session, 'telegram_synced_at' => now()])->save();
+            // Telegram hands back a rotated session: seal it again with the same key.
+            $user->forceFill(['telegram_session_ciphertext' => $this->seal($session, $credentialKey), 'telegram_synced_at' => now()])->save();
         } finally {
             $lock->release();
         }
@@ -334,7 +309,7 @@ class TelegramSyncService
     /**
      * Fetches the photos of contacts that still lack one, a batch at a time, until none are left, the batch or time
      * budget runs out, or Telegram says to slow down. It is additive (it only ever fills an empty picture), so
-     * the background sync does it too. A failure is logged and ends the photo step, not the sync: the contacts
+     * a later sync can finish the job. A failure is logged and ends the photo step, not the sync: the contacts
      * are already stored and the rest is tried again next time. Returns the session as the sidecar last handed it back.
      *
      * @throws TelegramException when the session itself is gone
@@ -512,7 +487,7 @@ class TelegramSyncService
     /**
      * What the Connections and Settings pages show.
      *
-     * @return array{available: bool, connected: bool, sealed: bool, legacy: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, photos_pending: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{telegram_user_id: string, known: bool, username: ?string, name: ?string, picture_url: ?string}>>}
+     * @return array{available: bool, connected: bool, sealed: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, photos_pending: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{telegram_user_id: string, known: bool, username: ?string, name: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -524,10 +499,8 @@ class TelegramSyncService
             // False when the operator set no sidecar: the Settings card then stays hidden.
             'available' => TelegramClient::isConfigured(),
             'connected' => $this->isConnected($user),
-            // Sealed in the browser: syncing needs the vault unlocked (no automatic background sync).
+            // Sealed in the browser: syncing needs the vault unlocked.
             'sealed' => $this->isSealed($user),
-            // Connected before sealing existed: the browser should seal it on next unlock.
-            'legacy' => $user->telegram_session !== null && $user->telegram_session_ciphertext === null,
             'configured' => $this->isConfigured($user),
             'account_name' => $user->telegram_account_name,
             'synced_at' => $user->telegram_synced_at instanceof Carbon ? $user->telegram_synced_at->toIso8601String() : null,
@@ -548,8 +521,6 @@ class TelegramSyncService
 
         $user->forceFill([
             'telegram_session_ciphertext' => $sealed,
-            // Any older server-encrypted session is gone: only the browser can open the new one.
-            'telegram_session' => null,
             'telegram_account_name' => $accountName,
             'telegram_synced_at' => null,
         ])->save();
@@ -560,7 +531,6 @@ class TelegramSyncService
     private function forgetSession(User $user): void
     {
         $user->forceFill([
-            'telegram_session' => null,
             'telegram_session_ciphertext' => null,
             'telegram_account_name' => null,
             'telegram_synced_at' => null,

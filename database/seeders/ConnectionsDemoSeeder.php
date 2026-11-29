@@ -13,6 +13,7 @@ use App\Models\ShareLink;
 use App\Models\ShareLinkVisit;
 use App\Models\User;
 use App\Services\Crypto\AesGcm;
+use App\Services\Crypto\SealedCredential;
 use App\Support\DevMockVrchat;
 use App\Support\DiscordUserId;
 use App\Support\VisitorFieldsBackfill;
@@ -690,9 +691,14 @@ class ConnectionsDemoSeeder extends Seeder
             'vrchat_user_id_definition_id' => $d['vrchat_id']->id,
             'discord_user_id_definition_id' => $d['discord_id']->id,
             // The dev mock VRCX server (DevMockVrcxController): plain http on the app's own host, like the mock
-            // calendar. New friends it reports become connections under the "VRChat world meetup" source.
-            'vrcx_base_url' => 'http://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/dev/mock-vrcx',
-            'vrcx_api_key' => DevMockVrchat::API_KEY,
+            // calendar. The address and key are sealed in the browser like a real owner's, and a seeder has no vault key:
+            // it seals them under a throwaway one, so the card shows as connected but cannot sync until you enter
+            // http://<app host>/dev/mock-vrcx and DevMockVrchat::API_KEY in Settings with the vault unlocked.
+            // New friends it reports become connections under the "VRChat world meetup" source.
+            'vrcx_credentials_ciphertext' => SealedCredential::sealJson([
+                'base_url' => 'http://'.parse_url((string) config('app.url'), PHP_URL_HOST).'/dev/mock-vrcx',
+                'api_key' => DevMockVrchat::API_KEY,
+            ], base64_encode(random_bytes(32))),
             'vrcx_auto_create_friends' => true,
             'vrcx_friends_source_id' => $sources[1]->id,
         ])->save();
@@ -714,8 +720,8 @@ class ConnectionsDemoSeeder extends Seeder
     private function seedDiscord(User $user, array $d, array $connections): void
     {
         $user->forceFill([
-            'discord_access_token' => 'demo-access-token',
-            'discord_refresh_token' => 'demo-refresh-token',
+            // Sealed under a throwaway key nobody holds, like a real connection whose owner is away: it shows as connected.
+            'discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => 'demo-access-token', 'refresh' => 'demo-refresh-token'], base64_encode(random_bytes(32))),
             'discord_token_expires_at' => now()->addYear(),
             'discord_account_name' => 'demo_account',
             'discord_synced_at' => now()->subHour(),

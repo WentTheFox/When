@@ -4,7 +4,6 @@
  * (`credential_key`), which the server uses for the length of the request and discards. The vault key itself never
  * leaves this module's callers (vault.ts keeps it non-extractable).
  */
-import axios from 'axios';
 import { bytesToBase64, encryptString, exportAesKey, decryptString } from '../crypto';
 import { createRecordKey, getRecordKey, isVaultUnlocked, VaultLockedError } from './vault';
 import { requestUnlock } from './vaultModal';
@@ -71,35 +70,4 @@ export async function openCredential(id: CredentialId, ciphertext: string): Prom
 /** True once the vault is open, asking the owner to unlock it first when it is not. False if they decline. */
 export async function ensureVaultUnlocked(): Promise<boolean> {
   return isVaultUnlocked() || (await requestUnlock());
-}
-
-/**
- * Credentials connected before sealing existed (Discord/Telegram/Steam) are still the server's own encrypted copy. With the
- * vault open, takes each one, seals it with a key from the vault key ring, and sends the blobs back: the server checks each
- * opens to what it held, then deletes its copy. Returns which integrations were sealed. Never throws: a failure just leaves the
- * old copy in place for the next unlock.
- */
-export async function sealLegacyCredentials(): Promise<CredentialId[]> {
-  if (!isVaultUnlocked()) return [];
-
-  try {
-    const { data } = await axios.post<{
-      discord?: { access: string; refresh: string };
-      telegram?: { session: string };
-      steam?: { api_key: string };
-    }>('/settings/credentials/legacy');
-
-    const body: Record<string, { ciphertext: string; credential_key: string }> = {};
-    if (data.discord) body.discord = await sealCredentialJson('discord', data.discord);
-    if (data.telegram) body.telegram = await sealCredential('telegram', data.telegram.session);
-    if (data.steam) body.steam = await sealCredential('steam', data.steam.api_key);
-
-    if (Object.keys(body).length === 0) return [];
-
-    const { data: result } = await axios.put<{ sealed: CredentialId[] }>('/settings/credentials/sealed', body);
-    return result.sealed;
-  } catch (error) {
-    console.error(error);
-    return [];
-  }
 }

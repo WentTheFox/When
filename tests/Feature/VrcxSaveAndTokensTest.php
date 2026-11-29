@@ -5,17 +5,16 @@ namespace Tests\Feature;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
-use App\Models\ConnectionVrchatProfile;
 use App\Models\ShareLink;
 use App\Models\ShareLinkCache;
 use App\Models\User;
 use App\Services\Vrcx\VrcxSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Tests\Concerns\SealsVrcxCredentials;
 use Tests\TestCase;
 
 /**
@@ -25,6 +24,7 @@ use Tests\TestCase;
 class VrcxSaveAndTokensTest extends TestCase
 {
     use RefreshDatabase;
+    use SealsVrcxCredentials;
 
     private const ALICE = 'usr_00000000-0000-0000-0000-00000000a11c';
 
@@ -44,7 +44,7 @@ class VrcxSaveAndTokensTest extends TestCase
         $this->vrchatField = $this->field('identifier_list');
         $this->highlightField = $this->field('identifier_list');
         $this->user->forceFill([
-            'vrcx_base_url' => 'https://vrcx.example.test', 'vrcx_api_key' => 'k',
+            'vrcx_credentials_ciphertext' => $this->sealedPayload('https://vrcx.example.test', 'k')['vrcx_credentials_ciphertext'],
             'vrchat_user_id_definition_id' => $this->vrchatField->id,
             'highlight_identifier_definition_id' => $this->highlightField->id,
         ])->save();
@@ -88,86 +88,17 @@ class VrcxSaveAndTokensTest extends TestCase
         return ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $this->highlightField->id)->first()?->identifier_list_value ?? [];
     }
 
-    public function test_saving_a_connection_with_a_vrchat_id_fetches_its_profile_in_the_same_request(): void
-    {
-        $connection = $this->connection();
-        $this->fakeVrcx([self::ALICE => 'Alice']);
-
-        $this->saveIds($connection, [self::ALICE])
-            ->assertOk()
-            ->assertJsonPath('vrchat_profiles.0.display_name', 'Alice')
-            ->assertJsonPath('vrchat_profiles.0.total_ms', 3600000)
-            ->assertJsonPath('vrchat_profiles.0.vrchat_user_id', self::ALICE);
-
-        $this->assertSame(1, ConnectionVrchatProfile::where('connection_id', $connection->id)->count());
-    }
-
-    public function test_creating_a_connection_with_a_vrchat_id_fetches_it_too(): void
-    {
-        $this->fakeVrcx([self::ALICE => 'Alice']);
-
-        $this->actingAs($this->user)->postJson('/dashboard/connections', [
-            'id' => (string) Str::uuid(), 'name_ciphertext' => 'opaque',
-            'attribute_values' => [['attribute_definition_id' => $this->vrchatField->id, 'identifier_list_value' => [self::ALICE]]],
-        ])->assertCreated()->assertJsonPath('vrchat_profiles.0.display_name', 'Alice');
-    }
-
-    public function test_only_changed_ids_trigger_a_fetch_and_removed_ids_lose_their_cache(): void
-    {
-        $connection = $this->connection();
-        $factory = $this->fakeVrcx([self::ALICE => 'Alice']);
-        $this->saveIds($connection, [self::ALICE])->assertOk();
-
-        $factory->fake();
-        $this->saveIds($connection, [self::ALICE])->assertOk();
-        Http::assertNothingSent();
-
-        $this->fakeVrcx([self::ALICE => 'Alice']);
-        $this->saveIds($connection, [])->assertOk()->assertJsonPath('vrchat_profiles', []);
-        $this->assertSame(0, ConnectionVrchatProfile::count());
-    }
-
-    public function test_a_save_that_does_not_touch_the_values_never_calls_vrcx(): void
-    {
-        $connection = $this->connection();
-        $this->fakeVrcx([]);
-
-        $this->actingAs($this->user)->patchJson("/dashboard/connections/{$connection->id}", ['archived' => true])->assertOk();
-
-        Http::assertNothingSent();
-    }
-
-    public function test_a_vrcx_that_is_down_never_fails_the_save(): void
-    {
-        $connection = $this->connection();
-        Http::swap($factory = new Factory);
-        $factory->fake(['*' => fn () => throw new ConnectionException('down')]);
-
-        $this->saveIds($connection, [self::ALICE])->assertOk()->assertJsonPath('vrchat_profiles', []);
-
-        $this->assertSame([self::ALICE], ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $this->vrchatField->id)->sole()->identifier_list_value);
-    }
-
-    public function test_nothing_is_fetched_without_a_configured_server(): void
-    {
-        $this->user->forceFill(['vrcx_base_url' => null])->save();
-        $connection = $this->connection();
-        $this->fakeVrcx([self::ALICE => 'Alice']);
-
-        $this->saveIds($connection, [self::ALICE])->assertOk();
-
-        Http::assertNothingSent();
-    }
-
     public function test_the_display_name_is_copied_onto_the_connection_as_a_highlight_token(): void
     {
         $connection = $this->connection();
         $this->fakeVrcx([self::ALICE => 'Alice']);
 
-        $response = $this->saveIds($connection, [self::ALICE])->assertOk();
+        $this->saveIds($connection, [self::ALICE])->assertOk();
+        // A save never reaches VRCX (the credentials are sealed): the name arrives with the owner's own sync.
+        $this->assertSame([], $this->highlightTokens($connection));
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
 
         $this->assertSame(['Alice'], $this->highlightTokens($connection));
-        $this->assertContains('Alice', collect($response->json('attribute_values'))->firstWhere('attribute_definition_id', $this->highlightField->id)['identifier_list_value']);
     }
 
     public function test_a_rename_adds_the_new_name_and_keeps_the_old_one(): void
@@ -177,10 +108,10 @@ class VrcxSaveAndTokensTest extends TestCase
         ConnectionAttributeValue::create(['connection_id' => $connection->id, 'attribute_definition_id' => $this->highlightField->id, 'identifier_list_value' => ['Mom']]);
 
         $this->fakeVrcx([self::ALICE => 'Alice']);
-        app(VrcxSyncService::class)->sync($this->user->refresh());
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
         $this->fakeVrcx([self::ALICE => 'Alice (new name)']);
-        app(VrcxSyncService::class)->sync($this->user->refresh());
-        app(VrcxSyncService::class)->sync($this->user->refresh());
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
 
         $this->assertSame(['Mom', 'Alice', 'Alice (new name)'], $this->highlightTokens($connection), 'copies are kept, nothing is removed or duplicated');
     }
@@ -192,6 +123,7 @@ class VrcxSaveAndTokensTest extends TestCase
         $this->fakeVrcx([self::ALICE => 'ALICE']);
 
         $this->saveIds($connection, [self::ALICE], [['attribute_definition_id' => $this->highlightField->id, 'identifier_list_value' => ['alice']]])->assertOk();
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
 
         $this->assertSame(['alice'], $this->highlightTokens($connection));
     }
@@ -215,6 +147,7 @@ class VrcxSaveAndTokensTest extends TestCase
         $this->fakeVrcx([self::ALICE => 'Alice']);
 
         $this->saveIds($connection, [self::ALICE])->assertOk();
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
 
         $this->assertSame(0, ShareLinkCache::where('share_link_id', $link->id)->count());
     }
@@ -232,7 +165,7 @@ class VrcxSaveAndTokensTest extends TestCase
             '*/api/v1/time-together*' => fn ($request) => Http::response(['ok' => true, 'users' => collect($request['ids'])->mapWithKeys(fn ($id) => [$id => ['total' => 0, 'results' => []]])->all()]),
         ]);
 
-        app(VrcxSyncService::class)->sync($this->user->refresh());
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
 
         $this->assertSame(['Bobby'], $this->highlightTokens($connection));
     }
@@ -253,7 +186,7 @@ class VrcxSaveAndTokensTest extends TestCase
 
         // The page loaded with ["Mom"]. Meanwhile the VRChat name was copied in.
         $this->fakeVrcx([self::ALICE => 'Alice']);
-        app(VrcxSyncService::class)->sync($this->user->refresh());
+        app(VrcxSyncService::class)->sync($this->user->refresh(), self::VRCX_CK);
         $this->assertSame(['Mom', 'Alice'], $this->highlightTokens($connection));
 
         // The owner, still on the old page, adds "Mum" and saves.

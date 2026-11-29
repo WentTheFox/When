@@ -76,23 +76,17 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $bypass_dnd_definition_id
  * @property string|null $notes_field_definition_id
  * @property string|null $alternative_names_definition_id
- * @property string|null $vrcx_base_url
- * @property string|null $vrcx_api_key
  * @property Carbon|null $vrcx_synced_at
  * @property string|null $vrchat_user_id_definition_id
  * @property string|null $discord_user_id_definition_id
  * @property bool $vrcx_auto_create_friends
- * @property string|null $discord_access_token
- * @property string|null $discord_refresh_token
  * @property Carbon|null $discord_token_expires_at
  * @property string|null $discord_account_name
  * @property Carbon|null $discord_synced_at
  * @property string|null $telegram_user_id_definition_id
- * @property string|null $telegram_session
  * @property string|null $telegram_account_name
  * @property Carbon|null $telegram_synced_at
  * @property string|null $steam_user_id_definition_id
- * @property string|null $steam_api_key
  * @property string|null $steam_id
  * @property string|null $steam_account_name
  * @property Carbon|null $steam_synced_at
@@ -240,6 +234,9 @@ use Illuminate\Support\Facades\Crypt;
  * @method static Builder<static>|User whereTelegramSessionCiphertext($value)
  * @method static Builder<static>|User whereVrcxCredentialsCiphertext($value)
  *
+ * @property string|null $vrcx_base_url
+ * @property string|null $vrcx_api_key
+ *
  * @mixin \Eloquent
  */
 class User extends Authenticatable
@@ -273,8 +270,6 @@ class User extends Authenticatable
         'discord_user_id_definition_id',
         'telegram_user_id_definition_id',
         'steam_user_id_definition_id',
-        'vrcx_base_url',
-        'vrcx_api_key',
         'vrcx_auto_create_friends',
         'vrcx_friends_source_id',
         'dnd_event_pattern',
@@ -326,15 +321,6 @@ class User extends Authenticatable
         // Never serialized — decryption only ever happens transiently, inside
         // the ICS-fetch job. See PLAN.md §0.2.
         'calendar_url_ciphertext',
-        // The owner's VRCX API key — same discipline: decrypted only inside the sync.
-        'vrcx_api_key',
-        // Discord OAuth2 tokens: decrypted only inside the Discord client.
-        'discord_access_token',
-        'discord_refresh_token',
-        // The Telegram session string is a full-account credential: decrypted only inside TelegramSyncService.
-        'telegram_session',
-        // The owner's own Steam Web API key: decrypted only inside SteamClient calls, never serialized.
-        'steam_api_key',
         // Sealed in the browser (§0.1): opaque blobs the server can only open while a request carries the key.
         'discord_credentials_ciphertext',
         'telegram_session_ciphertext',
@@ -367,22 +353,16 @@ class User extends Authenticatable
             'vault_lock_timeout_minutes' => 'integer',
             'timezone' => 'encrypted',
             // §0.2 tier: this owner's VRCX server, APP_KEY-encrypted at rest.
-            'vrcx_base_url' => 'encrypted',
-            'vrcx_api_key' => 'encrypted',
             'vrcx_synced_at' => 'datetime',
             'vrcx_auto_create_friends' => 'boolean',
-            // §0.2 tier: the owner's Discord OAuth2 tokens, APP_KEY-encrypted at rest.
-            'discord_access_token' => 'encrypted',
-            'discord_refresh_token' => 'encrypted',
+            // The Discord tokens live in discord_credentials_ciphertext, sealed in the browser (§0.1).
             'discord_token_expires_at' => 'datetime',
             'discord_account_name' => 'encrypted',
             'discord_synced_at' => 'datetime',
-            // §0.2 tier: the owner's Telegram session (a full-account credential), APP_KEY-encrypted at rest.
-            'telegram_session' => 'encrypted',
+            // The Telegram session lives in telegram_session_ciphertext, sealed in the browser (§0.1).
             'telegram_account_name' => 'encrypted',
             'telegram_synced_at' => 'datetime',
-            // §0.2 tier: the owner's own Steam Web API key, APP_KEY-encrypted at rest.
-            'steam_api_key' => 'encrypted',
+            // The Steam API key lives in steam_api_key_ciphertext, sealed in the browser (§0.1).
             'steam_id' => 'encrypted',
             'steam_account_name' => 'encrypted',
             'steam_synced_at' => 'datetime',

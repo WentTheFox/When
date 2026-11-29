@@ -4,12 +4,10 @@
  * server (name/picture and time spent together) and picks which custom field
  * holds a connection's VRChat user id(s): an identifier or identifier list.
  *
- * By default this is §0.2 tier (server-readable, APP_KEY-encrypted at rest). The owner can opt in to sealing the server
- * URL and API key in this browser instead (§0.1, sealedCredentials.ts): the server then stores an opaque blob, only gets
- * the key that opens it with a request that needs it, and never syncs in the background.
- * Field labels are §0.1 E2EE, hence the vault gate. The API key is shown back
- * to its owner like the calendar URL (same SecretField): the server can decrypt
- * it either way, and it stays masked until revealed.
+ * The server URL and API key are sealed in this browser (§0.1, sealedCredentials.ts): the server stores an opaque blob and
+ * only gets the key that opens it with a request that needs it, so syncing takes an unlocked vault and never runs in the
+ * background. The data pulled from VRCX is §0.2 tier (server-readable, APP_KEY-encrypted at rest).
+ * Field labels are §0.1 E2EE, hence the vault gate. The API key is masked (SecretField) until revealed.
  */
 import { router, useForm } from '@inertiajs/vue3';
 import axios from 'axios';
@@ -31,11 +29,9 @@ const props = defineProps<{
   /** The owner's connection sources (names are E2EE, decrypted below). */
   sources: { id: string; name_ciphertext: string; color_key: string | null }[];
   vrcx: {
-    /** The server URL and key are sealed in the browser (opt-in): the values below are empty and `credentials_ciphertext` holds them. */
-    sealed?: boolean;
-    credentials_ciphertext?: string | null;
-    base_url: string | null;
-    api_key: string | null;
+    /** The server URL and key are sealed in the browser: the blob below holds them. */
+    sealed: boolean;
+    credentials_ciphertext: string | null;
     vrchat_user_id_definition_id: string | null;
     auto_create_friends: boolean;
     friends_source_id: string | null;
@@ -79,8 +75,6 @@ const fieldOptions = computed(() => [
   })),
 ]);
 
-// Opt-in: seal the URL and key with the vault instead of leaving them readable by the server.
-const sealMode = ref(!!props.vrcx.sealed);
 // What the sealed blob held when this page opened (filled once the vault is open), to tell a changed value from an untouched one.
 const loaded = ref<{ base_url: string; api_key: string } | null>(null);
 const sealError = ref<string | null>(null);
@@ -88,8 +82,9 @@ const sealError = ref<string | null>(null);
 const sealedError = computed(() => (form.errors as Record<string, string | undefined>).vrcx_credentials_ciphertext);
 
 const form = useForm({
-  vrcx_base_url: props.vrcx.base_url ?? '',
-  vrcx_api_key: props.vrcx.api_key ?? '',
+  // Not sent as such: sealed with the vault first (see save). Filled from the sealed blob once the vault is open.
+  vrcx_base_url: '',
+  vrcx_api_key: '',
   vrchat_user_id_definition_id: props.vrcx.vrchat_user_id_definition_id ?? '',
   vrcx_auto_create_friends: props.vrcx.auto_create_friends,
   vrcx_friends_source_id: props.vrcx.friends_source_id ?? '',
@@ -113,37 +108,32 @@ watch([vaultUnlocked, () => props.vrcx.credentials_ciphertext], async ([unlocked
 
 async function save(): Promise<void> {
   sealError.value = null;
-  let sealed: Record<string, string | boolean> = {};
+  let sealed: Record<string, string> = {};
 
-  if (sealMode.value) {
+  const base_url = form.vrcx_base_url.trim();
+  const api_key = form.vrcx_api_key;
+  const touched = base_url !== (loaded.value?.base_url ?? '') || api_key !== (loaded.value?.api_key ?? '');
+
+  if (touched && (base_url || api_key)) {
+    if (!base_url || !api_key) {
+      sealError.value = 'Enter both the server address and the API key.';
+      return;
+    }
+
     if (!(await ensureVaultUnlocked())) {
       sealError.value = 'Unlock your vault to save: the server address and key are sealed with it.';
       return;
     }
 
-    const base_url = form.vrcx_base_url.trim();
-    const api_key = form.vrcx_api_key;
-    const unchanged = props.vrcx.sealed && loaded.value?.base_url === base_url && loaded.value?.api_key === api_key;
-
-    if (!unchanged && (!base_url || !api_key)) {
-      sealError.value = 'Enter the server address and the API key to seal them.';
-      return;
-    }
-
-    // Untouched sealed credentials are not sealed again (that would look like a change and reset the sync).
-    sealed = unchanged
-      ? await withCredentialKey('vrcx')
-      : await sealCredentialJson('vrcx', { base_url, api_key }).then((s) => ({ vrcx_credentials_ciphertext: s.ciphertext, credential_key: s.credential_key }));
-  } else if (props.vrcx.sealed) {
-    // Opting back out: the plain values go to the server again, replacing the sealed ones.
-    sealed = { vrcx_unseal: true };
+    const result = await sealCredentialJson('vrcx', { base_url, api_key });
+    sealed = { vrcx_credentials_ciphertext: result.ciphertext, credential_key: result.credential_key };
+  } else if (props.vrcx.sealed && (await ensureVaultUnlocked())) {
+    // Untouched credentials are not sealed again (that would look like a change and reset the sync); the key only comes
+    // along so the server can check a newly enabled feature against the saved address.
+    sealed = await withCredentialKey('vrcx');
   }
 
   form.transform((data) => ({
-    // Sealed credentials never travel as plain values.
-    ...(sealMode.value ? {} : { vrcx_base_url: data.vrcx_base_url.trim() || null }),
-    // Blank keeps the stored key (Disconnect removes it).
-    ...(sealMode.value ? {} : { vrcx_api_key: data.vrcx_api_key || null }),
     ...sealed,
     vrchat_user_id_definition_id: data.vrchat_user_id_definition_id || null,
     vrcx_auto_create_friends: data.vrcx_auto_create_friends,
@@ -190,8 +180,8 @@ async function syncNow(): Promise<void> {
   }
 }
 
-const hasSavedKey = computed(() => !!props.vrcx.api_key || !!props.vrcx.sealed);
-const connected = computed(() => (!!props.vrcx.base_url && !!props.vrcx.api_key) || !!props.vrcx.sealed);
+const hasSavedKey = computed(() => props.vrcx.sealed);
+const connected = computed(() => props.vrcx.sealed);
 const ready = computed(() => connected.value && props.vrcx.vrchat_user_id_definition_id !== null);
 const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.synced_at).toLocaleString() : null));
 </script>
@@ -208,8 +198,10 @@ const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.sync
       over to your connections' Notes field (you press Import on the Connections page).
     </p>
     <p class="small text-muted">
-      This data is <strong>not</strong> end-to-end encrypted: the server reads it to talk to VRCX Headless, and stores it
-      (and, unless you choose otherwise below, your URL and key) encrypted at rest with the app key.
+      The server address and API key are sealed by your browser with your vault before they are sent, so the server stores a blob it cannot open on
+      its own. Each time you press Sync now your browser sends the key that opens it for that one request, and the server forgets it afterwards, so
+      syncing needs your vault unlocked and never happens in the background, and if you lose your master password you will have to enter them again.
+      The profile data the server pulls from VRCX is <strong>not</strong> end-to-end encrypted: it is stored encrypted at rest with the app key.
     </p>
 
     <VaultGate compact>
@@ -232,16 +224,7 @@ const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.sync
           style="max-width: 28rem;"
         />
 
-        <BFormGroup class="mb-3" style="max-width: 28rem;">
-          <BFormCheckbox v-model="sealMode">Encrypt the server address and key with my vault (also turns off automatic sync)</BFormCheckbox>
-          <div class="form-text">
-            Your browser seals them before they are sent, so the server stores a blob it cannot open on its own. Each time you sync, your browser
-            sends the key that opens it for that one request, and the server forgets it afterwards. Syncing then needs your vault unlocked and never
-            runs in the background, and if you lose your master password you will have to enter them again.
-          </div>
-          <div v-if="sealError" class="text-danger small">{{ sealError }}</div>
-          <div v-if="sealedError" class="text-danger small">{{ sealedError }}</div>
-        </BFormGroup>
+        <p v-if="sealError || sealedError" class="text-danger small">{{ sealError ?? sealedError }}</p>
 
         <div id="vrchat-user-id" class="mb-3">
           <p v-if="!definitions.length" class="small mb-0">
@@ -272,7 +255,7 @@ const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.sync
         </div>
 
         <div class="d-flex flex-wrap gap-2 align-items-center">
-          <BButton type="submit" size="sm" variant="primary" :disabled="form.processing || (!form.isDirty && sealMode === !!vrcx.sealed)">Save</BButton>
+          <BButton type="submit" size="sm" variant="primary" :disabled="form.processing || !form.isDirty">Save</BButton>
           <BButton size="sm" variant="outline-secondary" :disabled="syncing || form.isDirty || !ready" :title="form.isDirty ? 'Save first' : !ready ? 'Set the server, key and field first' : undefined" @click="syncNow">
             {{ syncing ? 'Syncing…' : 'Sync now' }}
           </BButton>

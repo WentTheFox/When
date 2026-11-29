@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\SyncTelegramContacts;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
@@ -21,7 +20,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 use ZipStream\ZipStream;
@@ -63,7 +61,7 @@ class TelegramIntegrationTest extends TestCase
         $user->forceFill(['telegram_user_id_definition_id' => $definition->id])->save();
 
         if ($connected) {
-            $user->forceFill(['telegram_session' => self::SESSION, 'telegram_account_name' => 'Owner'])->save();
+            $user->forceFill(['telegram_session_ciphertext' => SealedCredential::seal(self::SESSION, self::CK), 'telegram_account_name' => 'Owner'])->save();
         }
 
         return $user->refresh();
@@ -150,7 +148,6 @@ class TelegramIntegrationTest extends TestCase
         $raw = DB::table('users')->where('id', $user->id)->value('telegram_session_ciphertext');
         $this->assertStringNotContainsString(self::SESSION, (string) $raw);
         $this->assertSame(self::SESSION, SealedCredential::open($raw, self::CK));
-        $this->assertNull(DB::table('users')->where('id', $user->id)->value('telegram_session'));
         $this->assertArrayNotHasKey('telegram_session_ciphertext', $user->refresh()->toArray());
         $this->assertNull(Cache::get("telegram-login:{$user->id}"));
     }
@@ -211,13 +208,13 @@ class TelegramIntegrationTest extends TestCase
         $this->connectionWith($user, self::LINKED);
         $this->fakeSidecar([self::OLD, self::LINKED]);
 
-        $this->assertTrue(app(TelegramSyncService::class)->sync($user));
+        $this->assertTrue(app(TelegramSyncService::class)->sync($user, credentialKey: self::CK));
 
         $this->assertSame([self::OLD => 'pending', self::LINKED => 'created'], $this->statuses($user));
         $user->refresh();
         $this->assertNotNull($user->telegram_synced_at);
         // The session the sidecar hands back replaces the stored one (it may rotate).
-        $this->assertSame('rotated-session-2', $user->telegram_session);
+        $this->assertSame('rotated-session-2', SealedCredential::open($user->telegram_session_ciphertext, self::CK));
 
         $old = TelegramFriend::where('user_id', $user->id)->get()->firstWhere('telegram_user_id', self::OLD);
         $this->assertSame('First01 Last', $old->displayName());
@@ -241,18 +238,6 @@ class TelegramIntegrationTest extends TestCase
 
         $user->refresh();
         $this->assertSame('rotated-session-2', SealedCredential::open($user->telegram_session_ciphertext, self::CK));
-        $this->assertNull($user->telegram_session);
-    }
-
-    public function test_a_sealed_session_gets_no_background_sync(): void
-    {
-        Queue::fake();
-        $user = $this->owner(connected: false);
-        $user->forceFill(['telegram_session_ciphertext' => SealedCredential::seal(self::SESSION, self::CK)])->save();
-
-        app(TelegramSyncService::class)->maybeQueue($user->refresh());
-
-        Queue::assertNothingPushed();
     }
 
     public function test_a_photo_that_is_not_an_inline_jpeg_or_was_not_asked_for_is_never_stored(): void
@@ -263,7 +248,7 @@ class TelegramIntegrationTest extends TestCase
             'photos' => [self::OLD => 'javascript:alert(1)', self::NEW => self::PHOTO], 'session' => 'rotated-session-2',
         ])]);
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::OLD], TelegramFriend::where('user_id', $user->id)->get()->pluck('telegram_user_id')->all());
         $this->assertNull(TelegramFriend::where('user_id', $user->id)->first()->avatar_url);
@@ -274,11 +259,11 @@ class TelegramIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeSidecar([self::OLD], ['sidecar.test:8080/v1/photos' => Http::response(['code' => 'telegram_error', 'message' => 'x'], 502)]);
 
-        $this->assertTrue(app(TelegramSyncService::class)->sync($user));
+        $this->assertTrue(app(TelegramSyncService::class)->sync($user, credentialKey: self::CK));
 
         $this->assertSame([self::OLD => 'pending'], $this->statuses($user));
         $this->assertNotNull($user->refresh()->telegram_synced_at);
-        $this->assertSame('rotated-session', $user->telegram_session);
+        $this->assertSame('rotated-session', SealedCredential::open($user->telegram_session_ciphertext, self::CK));
     }
 
     /**
@@ -313,7 +298,7 @@ class TelegramIntegrationTest extends TestCase
         $ids = array_map(fn ($n) => (string) (2000000000 + $n), range(1, 70));
         $factory = $this->fakeBigAddressBook($ids);
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(70, TelegramFriend::where('user_id', $user->id)->whereNotNull('avatar_url')->count());
         $factory->assertSentCount(1 + 3); // one contact list, then photos in batches of at most 30
@@ -326,13 +311,13 @@ class TelegramIntegrationTest extends TestCase
         // The first 45 hide their photo: with a cap and no memory of having asked, they would hog every batch forever.
         $this->fakeBigAddressBook($ids, hidden: array_slice($ids, 0, 45));
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(25, TelegramFriend::where('user_id', $user->id)->whereNotNull('avatar_url')->count());
 
         // Asked once, not again on every sync: the next sync does not ask Telegram about them a second time.
         $factory = $this->fakeBigAddressBook($ids, hidden: array_slice($ids, 0, 45));
-        app(TelegramSyncService::class)->sync($user->refresh());
+        app(TelegramSyncService::class)->sync($user->refresh(), credentialKey: self::CK);
         $factory->assertSentCount(1);
     }
 
@@ -340,12 +325,12 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
         // A row from before photos were tracked properly: no photo, and nothing remembered about having one.
         TelegramFriend::where('user_id', $user->id)->update(['avatar_url' => null, 'has_photo' => false, 'photo_checked_at' => null]);
 
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true);
+        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true, credentialKey: self::CK);
 
         $this->assertSame(self::PHOTO, TelegramFriend::where('user_id', $user->id)->first()->avatar_url);
     }
@@ -355,11 +340,11 @@ class TelegramIntegrationTest extends TestCase
         $user = $this->owner();
         $this->connectionWith($user, self::LINKED);
         $this->fakeSidecar([self::OLD, self::LINKED]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
         TelegramFriend::where('user_id', $user->id)->update(['avatar_url' => null, 'has_photo' => false, 'photo_checked_at' => null]);
 
         $this->fakeSidecar([self::OLD, self::LINKED]);
-        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true);
+        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true, credentialKey: self::CK);
 
         $linked = TelegramFriend::where('user_id', $user->id)->get()->firstWhere('telegram_user_id', self::LINKED);
         $this->assertSame('created', $linked->status);
@@ -376,7 +361,7 @@ class TelegramIntegrationTest extends TestCase
         $this->connectionWith($user, $ids[199]);
         $this->fakeBigAddressBook($ids);
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $count = TelegramFriend::where('user_id', $user->id)->whereNotNull('avatar_url')->count();
         $this->assertSame(180, $count);
@@ -388,7 +373,7 @@ class TelegramIntegrationTest extends TestCase
         TelegramFriend::where('user_id', $user->id)->update(['avatar_url' => null, 'photo_checked_at' => null]);
         TelegramFriend::where('user_id', $user->id)->where('status', '!=', 'created')->get()->take(30)->each(fn ($f) => $f->forceFill(['status' => 'dismissed'])->save());
         $this->fakeBigAddressBook($ids);
-        app(TelegramSyncService::class)->sync($user->refresh());
+        app(TelegramSyncService::class)->sync($user->refresh(), credentialKey: self::CK);
 
         $this->assertSame(0, TelegramFriend::where('user_id', $user->id)->where('status', '!=', 'dismissed')->whereNull('avatar_url')->count());
         $this->assertSame(10, TelegramFriend::where('user_id', $user->id)->where('status', 'dismissed')->whereNotNull('avatar_url')->count());
@@ -410,7 +395,7 @@ class TelegramIntegrationTest extends TestCase
             ]),
         ]);
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(10, TelegramFriend::where('user_id', $user->id)->whereNotNull('avatar_url')->count());
         $factory->assertSentCount(2); // contacts + ONE photos call: it did not hammer Telegram through the flood wait
@@ -423,7 +408,7 @@ class TelegramIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeSidecar([self::OLD, self::NEW], ['sidecar.test:8080/v1/photos' => Http::response(['photos' => [], 'checked' => [], 'retry_after' => 60, 'session' => 's'])]);
 
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(2, app(TelegramSyncService::class)->summary($user->refresh())['photos_pending']);
     }
@@ -432,7 +417,7 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $row = (array) DB::table('telegram_friends')->where('user_id', $user->id)->first();
 
@@ -449,14 +434,14 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
         TelegramFriend::where('user_id', $user->id)->update(['status' => 'dismissed']);
         $dismissed = TelegramFriend::where('user_id', $user->id)->first();
         $dismissed->first_name = 'Renamed by owner data';
         $dismissed->save();
 
         $this->fakeSidecar([self::OLD, self::NEW]);
-        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true);
+        app(TelegramSyncService::class)->sync($user->refresh(), onlyNew: true, credentialKey: self::CK);
 
         $this->assertSame([self::OLD => 'dismissed', self::NEW => 'pending'], $this->statuses($user));
         $this->assertSame('Renamed by owner data', $dismissed->refresh()->first_name);
@@ -466,11 +451,11 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
         TelegramFriend::where('user_id', $user->id)->update(['status' => 'dismissed', 'first_name' => Crypt::encryptString('Stale')]);
 
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user->refresh());
+        app(TelegramSyncService::class)->sync($user->refresh(), credentialKey: self::CK);
 
         $row = TelegramFriend::where('user_id', $user->id)->first();
         $this->assertSame('dismissed', $row->status);
@@ -484,11 +469,11 @@ class TelegramIntegrationTest extends TestCase
         $factory->preventStrayRequests();
         $factory->fake(['sidecar.test:8080/v1/contacts' => Http::response(['code' => 'auth_revoked', 'message' => 'The Telegram session is no longer valid.'], 401)]);
 
-        $this->actingAs($user)->postJson('/settings/telegram/sync')
+        $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => self::CK])
             ->assertStatus(422)->assertJson(['reauth' => true]);
 
         $user->refresh();
-        $this->assertNull($user->telegram_session);
+        $this->assertNull($user->telegram_session_ciphertext);
         $this->assertNull($user->telegram_account_name);
     }
 
@@ -499,10 +484,10 @@ class TelegramIntegrationTest extends TestCase
         $factory->preventStrayRequests();
         $factory->fake(['sidecar.test:8080/v1/contacts' => Http::response(['code' => 'flood_wait', 'message' => 'slow', 'retry_after' => 300], 429)]);
 
-        $this->actingAs($user)->postJson('/settings/telegram/sync')
+        $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => self::CK])
             ->assertStatus(422)->assertJsonPath('message', 'Telegram asked us to slow down. Try again in 5 minutes.');
 
-        $this->assertSame(self::SESSION, $user->refresh()->telegram_session);
+        $this->assertSame(self::SESSION, SealedCredential::open($user->refresh()->telegram_session_ciphertext, self::CK));
     }
 
     public function test_an_unreachable_sidecar_is_reported_without_leaking_the_session(): void
@@ -512,11 +497,11 @@ class TelegramIntegrationTest extends TestCase
         $factory->preventStrayRequests();
         $factory->fake(['sidecar.test:8080/v1/contacts' => fn () => throw new ConnectionException('cURL error 7 for http://sidecar.test:8080')]);
 
-        $response = $this->actingAs($user)->postJson('/settings/telegram/sync')->assertStatus(422);
+        $response = $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => self::CK])->assertStatus(422);
 
         $this->assertSame('The Telegram service could not be reached. Try again in a moment.', $response->json('message'));
         $this->assertStringNotContainsString(self::SESSION, $response->getContent());
-        $this->assertSame(self::SESSION, $user->refresh()->telegram_session);
+        $this->assertSame(self::SESSION, SealedCredential::open($user->refresh()->telegram_session_ciphertext, self::CK));
     }
 
     public function test_sync_needs_the_field_chosen(): void
@@ -524,46 +509,16 @@ class TelegramIntegrationTest extends TestCase
         $user = $this->owner();
         $user->forceFill(['telegram_user_id_definition_id' => null])->save();
 
-        $this->actingAs($user)->postJson('/settings/telegram/sync')
+        $this->actingAs($user)->postJson('/settings/telegram/sync', ['credential_key' => self::CK])
             ->assertStatus(422)->assertJsonPath('message', 'Choose the Telegram user ID field in Settings first.');
         Http::assertNothingSent();
-    }
-
-    public function test_a_stale_list_queues_a_background_sync_once_and_a_fresh_or_unconfigured_one_does_not(): void
-    {
-        Queue::fake();
-        $service = app(TelegramSyncService::class);
-
-        $stale = $this->owner();
-        $service->maybeQueue($stale);
-        $service->maybeQueue($stale); // within the cooldown
-        Queue::assertPushed(SyncTelegramContacts::class, 1);
-
-        Queue::fake();
-        $fresh = $this->owner();
-        $fresh->forceFill(['telegram_synced_at' => now()->subMinutes(5)])->save();
-        $service->maybeQueue($fresh);
-        $service->maybeQueue($this->owner(connected: false));
-        config(['services.telegram.sidecar_url' => null]);
-        $service->maybeQueue($this->owner());
-        Queue::assertNothingPushed();
-    }
-
-    public function test_the_connections_page_queues_the_sync(): void
-    {
-        Queue::fake();
-        $user = $this->owner();
-
-        $this->actingAs($user)->get(route('dashboard.connections'))->assertOk();
-
-        Queue::assertPushed(SyncTelegramContacts::class);
     }
 
     public function test_pending_contacts_are_listed_and_completing_links_or_dismisses_them(): void
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD, self::NEW]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $friends = $this->actingAs($user)->getJson(route('dashboard.telegram.friends'))->assertOk()->json('friends');
         $this->assertSame([self::OLD, self::NEW], collect($friends)->pluck('telegram_user_id')->sort()->values()->all());
@@ -581,7 +536,7 @@ class TelegramIntegrationTest extends TestCase
     {
         $owner = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($owner);
+        app(TelegramSyncService::class)->sync($owner, credentialKey: self::CK);
         $id = TelegramFriend::where('user_id', $owner->id)->value('id');
 
         $this->actingAs($this->owner())->postJson(route('dashboard.telegram.friends.complete'), ['ids' => [$id]])->assertOk()->assertJson(['completed' => 0]);
@@ -619,13 +574,13 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $factory = $this->fakeSidecar([self::OLD], ['sidecar.test:8080/v1/logout' => Http::response(['ok' => true])]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
-        $this->actingAs($user->refresh())->delete('/settings/telegram')->assertRedirect();
+        $this->actingAs($user->refresh())->delete('/settings/telegram', ['credential_key' => self::CK])->assertRedirect();
 
         $factory->assertSent(fn (Request $r) => str_ends_with($r->url(), '/v1/logout') && $r['session'] === 'rotated-session-2');
         $user->refresh();
-        $this->assertNull($user->telegram_session);
+        $this->assertNull($user->telegram_session_ciphertext);
         $this->assertSame([self::OLD => 'pending'], $this->statuses($user));
     }
 
@@ -635,7 +590,7 @@ class TelegramIntegrationTest extends TestCase
         $linked = $this->connectionWith($user, self::LINKED);
         $stranger = $this->connectionWith($user, '1000000077'); // not one of the contacts
         $this->fakeSidecar([self::OLD, self::LINKED]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $summary = app(TelegramSyncService::class)->summary($user->refresh());
 
@@ -650,7 +605,7 @@ class TelegramIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeSidecar([self::OLD]);
-        app(TelegramSyncService::class)->sync($user);
+        app(TelegramSyncService::class)->sync($user, credentialKey: self::CK);
 
         $files = [];
         $zip = \Mockery::mock(ZipStream::class);
@@ -679,7 +634,7 @@ class TelegramIntegrationTest extends TestCase
 
         $props = $this->actingAs($user)->get(route('settings.edit'))->assertOk()->viewData('page')['props'];
 
-        $this->assertSame(['available' => true, 'connected' => true, 'sealed' => false, 'legacy' => true, 'account_name' => 'Owner', 'synced_at' => null, 'user_id_definition_id' => $user->telegram_user_id_definition_id], $props['telegram']);
+        $this->assertSame(['available' => true, 'connected' => true, 'sealed' => true, 'account_name' => 'Owner', 'synced_at' => null, 'user_id_definition_id' => $user->telegram_user_id_definition_id], $props['telegram']);
         $this->assertStringNotContainsString(self::SESSION, json_encode($props));
     }
 }

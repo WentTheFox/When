@@ -49,15 +49,6 @@ class ConnectionController extends Controller
     {
         $user = $request->user();
 
-        // Stale VRChat data is refreshed in the background; this load shows what is cached.
-        $this->vrcx->maybeQueue($user);
-        // New Discord friends / blocked accounts are picked up in the background; existing ones are never refreshed.
-        $this->discord->maybeQueue($user);
-        // Same for Telegram contacts (a no-op unless the operator set up the sidecar and the owner logged in).
-        $this->telegram->maybeQueue($user);
-        // And Steam friends (a no-op unless the owner connected Steam and chose the field).
-        $this->steam->maybeQueue($user);
-
         return Inertia::render('Dashboard/Connections', [
             'connections' => $user->connections()->with(['attributeValues', 'sources', 'shareLink'])->ordered()->get([
                 'id', 'name_ciphertext', 'notes_ciphertext', 'archived', 'created_at', 'preferred_identity',
@@ -310,8 +301,6 @@ class ConnectionController extends Controller
             return $connection;
         });
 
-        // A VRChat id entered on this save is looked up now, outside the transaction (it waits on VRCX).
-        $this->vrcx->syncConnection($request->user(), $connection);
         $discordProfiles = $this->discord->syncConnection($request->user(), $connection);
 
         $connection->refresh();
@@ -349,11 +338,6 @@ class ConnectionController extends Controller
             $this->applyMirrorValues($connection, $data['mirror_values'] ?? []);
         });
 
-        if (array_key_exists('attribute_values', $data)) {
-            $this->vrcx->syncConnection($request->user(), $connection);
-        }
-
-        // VRCX may have just filled the Discord field, so this runs after it.
         $discordProfiles = $this->discord->syncConnection($request->user(), $connection);
 
         $connection->refresh();

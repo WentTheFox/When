@@ -16,12 +16,14 @@ use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Tests\Concerns\SealsVrcxCredentials;
 use Tests\TestCase;
 
 /** New VRChat friends (VRCX /api/v1/friends) become connections, created by the browser because names are E2EE. */
 class VrcxFriendsTest extends TestCase
 {
     use RefreshDatabase;
+    use SealsVrcxCredentials;
 
     private const OLD = 'usr_00000000-0000-0000-0000-0000000000a1';
 
@@ -36,7 +38,7 @@ class VrcxFriendsTest extends TestCase
             'id' => (string) Str::uuid(), 'user_id' => $user->id, 'label_ciphertext' => 'opaque', 'type' => 'identifier_list',
         ]);
         $user->forceFill([
-            'vrcx_base_url' => 'https://vrcx.example.test', 'vrcx_api_key' => 'k',
+            'vrcx_credentials_ciphertext' => $this->sealedPayload('https://vrcx.example.test', 'k')['vrcx_credentials_ciphertext'],
             'vrchat_user_id_definition_id' => $definition->id, 'vrcx_auto_create_friends' => $autoCreate,
         ])->save();
 
@@ -78,7 +80,7 @@ class VrcxFriendsTest extends TestCase
         $this->connectionWith($user, self::LINKED);
         $this->fakeFriends([self::OLD, self::LINKED]);
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $this->assertSame([self::OLD => 'pending', self::LINKED => 'created'], $this->statuses($user));
         $this->assertSame(1, app(VrcxSyncService::class)->summary($user)['pending_friends']);
@@ -89,11 +91,11 @@ class VrcxFriendsTest extends TestCase
         $user = $this->owner();
         $service = app(VrcxSyncService::class);
         $this->fakeFriends([self::OLD]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->fakeFriends([self::OLD, self::NEW]);
-        $service->sync($user->refresh());
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
+        $service->sync($user->refresh(), self::VRCX_CK);
 
         $this->assertSame([self::OLD => 'pending', self::NEW => 'pending'], $this->statuses($user));
         $this->assertSame(2, $service->summary($user)['pending_friends']);
@@ -105,16 +107,16 @@ class VrcxFriendsTest extends TestCase
         $user = $this->owner();
         $service = app(VrcxSyncService::class);
         $this->fakeFriends([]);
-        $service->sync($user);
+        $service->sync($user, self::VRCX_CK);
 
         $this->fakeFriends([self::NEW]);
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $connection = $this->connectionWith($user, self::NEW);
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame([self::NEW => 'created'], $this->statuses($user), 'a connection made by hand settles it');
 
         $connection->forceDelete();
-        $service->sync($user->refresh());
+        $service->sync($user->refresh(), self::VRCX_CK);
 
         $this->assertSame([self::NEW => 'created'], $this->statuses($user));
     }
@@ -125,7 +127,7 @@ class VrcxFriendsTest extends TestCase
         $this->connectionWith($user, self::LINKED);
         $this->fakeFriends([self::NEW]);
 
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         Http::assertNotSent(fn ($r) => str_contains($r->url(), '/api/v1/friends'));
         $this->assertSame([], $this->statuses($user));
@@ -144,7 +146,7 @@ class VrcxFriendsTest extends TestCase
         ]);
 
         $service = app(VrcxSyncService::class);
-        $this->assertTrue($service->sync($user));
+        $this->assertTrue($service->sync($user, self::VRCX_CK));
 
         $this->assertCount(1, $service->warnings());
         $this->assertStringContainsString('friend list could not be fetched', $service->warnings()[0]);
@@ -159,7 +161,7 @@ class VrcxFriendsTest extends TestCase
         $this->fakeFriends([], 403);
 
         try {
-            app(VrcxSyncService::class)->sync($user);
+            app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
             $this->fail('expected a VrcxException');
         } catch (VrcxException $e) {
             $this->assertStringContainsString('friends:read', $e->getMessage());
@@ -179,7 +181,7 @@ class VrcxFriendsTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD, self::NEW]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         // Asking again and again (every refresh) never hands them out or hides them.
         for ($load = 0; $load < 3; $load++) {
@@ -198,7 +200,7 @@ class VrcxFriendsTest extends TestCase
 
         // Dismissing is for good, even across a later sync.
         $this->actingAs($user)->postJson('/dashboard/vrchat/friends/complete', ['ids' => [], 'skipped' => [$friends[self::OLD]['id']]])->assertOk();
-        app(VrcxSyncService::class)->sync($user->refresh());
+        app(VrcxSyncService::class)->sync($user->refresh(), self::VRCX_CK);
         $this->assertSame([self::OLD => 'dismissed', self::NEW => 'created'], $this->statuses($user));
         $this->actingAs($user)->getJson('/dashboard/vrchat/friends')->assertJsonCount(0, 'friends');
     }
@@ -214,7 +216,7 @@ class VrcxFriendsTest extends TestCase
         $this->assertSame($source->id, $user->refresh()->vrcx_friends_source_id);
 
         $this->fakeFriends([self::NEW, self::OLD]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
         $response = $this->actingAs($user)->getJson('/dashboard/vrchat/friends')->assertJsonPath('source_id', $source->id);
         $this->assertSame(['Friend a1', 'Friend a3'], array_column($response->json('friends'), 'display_name'));
@@ -242,9 +244,9 @@ class VrcxFriendsTest extends TestCase
     public function test_enabling_needs_the_field_and_a_server_that_offers_friends(): void
     {
         $user = User::factory()->create();
-        $user->forceFill(['vrcx_base_url' => 'https://vrcx.example.test', 'vrcx_api_key' => 'k'])->save();
+        $user->forceFill(['vrcx_credentials_ciphertext' => $this->sealedPayload('https://vrcx.example.test', 'k')['vrcx_credentials_ciphertext']])->save();
 
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true])
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true, 'credential_key' => self::VRCX_CK])
             ->assertSessionHasErrors('vrcx_auto_create_friends');
 
         $user = $this->owner(autoCreate: false);
@@ -254,11 +256,11 @@ class VrcxFriendsTest extends TestCase
         $base = ['/api/v1/users' => ['post' => []], '/api/v1/time-together' => ['post' => []]];
 
         $spec($base);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true])->assertSessionHasErrors('vrcx_auto_create_friends');
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true, 'credential_key' => self::VRCX_CK])->assertSessionHasErrors('vrcx_auto_create_friends');
         $this->assertFalse($user->refresh()->vrcx_auto_create_friends);
 
         $spec($base + ['/api/v1/friends' => ['get' => []]]);
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true])->assertSessionHasNoErrors();
+        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_auto_create_friends' => true, 'credential_key' => self::VRCX_CK])->assertSessionHasNoErrors();
         $user->refresh();
         $this->assertTrue($user->vrcx_auto_create_friends);
     }
@@ -267,9 +269,9 @@ class VrcxFriendsTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([]);
-        app(VrcxSyncService::class)->sync($user);
+        app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
         $this->fakeFriends([self::NEW]);
-        app(VrcxSyncService::class)->sync($user->refresh());
+        app(VrcxSyncService::class)->sync($user->refresh(), self::VRCX_CK);
 
         $dump = json_encode(DB::table('vrchat_friends')->get());
         foreach ([self::NEW, 'Friend a3', 'img.test'] as $plain) {

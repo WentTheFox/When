@@ -117,13 +117,12 @@ const page = usePage();
     in Settings, the server reads those IDs, asks your VRCX Headless server for the
     matching VRChat names, profile pictures and the time you've spent in
     the same instances, and keeps the results so totals can build up over
-    time. This is not end-to-end encrypted either: it's stored encrypted
-    at rest with the same server-held key, and your VRCX Headless address and API
-    key are stored that way too, unless you tick "Encrypt with my vault" for them in Settings: then your browser seals the address and key
+    time. The names, pictures and time together it reports are not end-to-end encrypted: they are stored encrypted
+    at rest with the same server-held key, but your VRCX Headless address and API
+    key are different: your browser seals them
     with a key from your vault, the server stores only a blob it cannot open, and each time you press "Sync now" your browser sends the key that opens it
     for that one request, which the server forgets afterwards (so that connection syncs only with you present and your vault unlocked, never in the background,
-    and losing your master password means entering them again). Otherwise the key is shown back to you in Settings
-    (masked until you reveal it, like your calendar URL). It is never
+    and losing your master password means entering them again). They are never
     included in your data export. The Discord user ID that VRCX reports for a friend (when VRChat has ever shown one) is stored the same way and shown on
     their VRChat card; you can also pick a custom field for Discord user IDs. If your VRCX key can read
     your private VRChat notes, the server holds each note (encrypted at rest with the server's key, not end-to-end) only until you press

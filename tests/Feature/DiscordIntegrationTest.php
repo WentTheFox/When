@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Jobs\SyncDiscordFriends;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeDefinition;
 use App\Models\ConnectionAttributeValue;
@@ -20,7 +19,6 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 use ZipStream\ZipStream;
@@ -67,7 +65,7 @@ class DiscordIntegrationTest extends TestCase
 
         if ($connected) {
             $user->forceFill([
-                'discord_access_token' => self::ACCESS, 'discord_refresh_token' => self::REFRESH,
+                'discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => self::ACCESS, 'refresh' => self::REFRESH], self::CK),
                 'discord_token_expires_at' => now()->addDay(), 'discord_account_name' => 'Owner',
             ])->save();
         }
@@ -116,7 +114,7 @@ class DiscordIntegrationTest extends TestCase
         $this->connectionWith($user, self::LINKED);
         $this->fakeFriends([self::OLD, self::LINKED]);
 
-        $this->assertTrue(app(DiscordSyncService::class)->sync($user));
+        $this->assertTrue(app(DiscordSyncService::class)->sync($user, credentialKey: self::CK));
 
         $this->assertSame([self::OLD => 'pending', self::LINKED => 'created'], $this->statuses($user));
         $this->assertNotNull($user->refresh()->discord_synced_at);
@@ -128,7 +126,7 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         $this->fakeFriends([self::OLD], withBlocked: true);
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::OLD => 'pending', '100000000000000099' => 'pending'], $this->statuses($user));
 
@@ -142,7 +140,7 @@ class DiscordIntegrationTest extends TestCase
         $this->connectionWith($user, '100000000000000099');
         $this->fakeFriends([self::OLD], withBlocked: true);
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame('created', $this->statuses($user)['100000000000000099']);
         $ids = collect($this->actingAs($user)->getJson('/dashboard/discord/friends')->json('friends'))->pluck('discord_user_id')->all();
@@ -153,11 +151,11 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD], withBlocked: true);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         DiscordFriend::where('user_id', $user->id)->where('discord_user_id_hash', DiscordUserId::hash('100000000000000099'))->update(['status' => 'dismissed']);
 
         $this->fakeFriends([self::OLD], withBlocked: true);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame('dismissed', $this->statuses($user)['100000000000000099']);
     }
@@ -166,11 +164,11 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD], withBlocked: true);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         Http::swap($factory = new Factory);
         $factory->fake(['discord.com/api/v10/users/@me/relationships' => Http::response([])]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame('lookup', $this->statuses($user)['100000000000000099']);
         $this->assertFalse(DiscordFriend::where('user_id', $user->id)->get()->firstWhere('discord_user_id', '100000000000000099')->is_blocked);
@@ -187,7 +185,7 @@ class DiscordIntegrationTest extends TestCase
         ]);
         $this->fakeFriends([self::LINKED]);
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::LINKED => 'created'], $this->statuses($user));
     }
@@ -196,10 +194,10 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         DiscordFriend::where('user_id', $user->id)->update(['status' => DiscordFriend::DISMISSED]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::OLD => 'dismissed'], $this->statuses($user));
         $this->assertSame(1, DiscordFriend::count());
@@ -209,12 +207,12 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::NEW]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $this->assertSame('Nick', DiscordFriend::first()->nickname);
 
         $this->connectionWith($user, self::NEW);
         $this->fakeFriends([self::NEW]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::NEW => 'created'], $this->statuses($user));
     }
@@ -223,7 +221,7 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $friend = (array) DB::table('discord_friends')->first();
         foreach (['discord_user_id', 'username', 'global_name', 'avatar_url'] as $column) {
@@ -233,10 +231,9 @@ class DiscordIntegrationTest extends TestCase
         $this->assertSame(DiscordUserId::hash(self::OLD), $friend['discord_user_id_hash']);
 
         $row = (array) DB::table('users')->where('id', $user->id)->first();
-        $this->assertStringNotContainsString(self::ACCESS, (string) $row['discord_access_token']);
-        $this->assertStringNotContainsString(self::REFRESH, (string) $row['discord_refresh_token']);
-        $this->assertArrayNotHasKey('discord_access_token', $user->toArray());
-        $this->assertArrayNotHasKey('discord_refresh_token', $user->toArray());
+        $this->assertStringNotContainsString(self::ACCESS, (string) $row['discord_credentials_ciphertext']);
+        $this->assertStringNotContainsString(self::REFRESH, (string) $row['discord_credentials_ciphertext']);
+        $this->assertArrayNotHasKey('discord_credentials_ciphertext', $user->toArray());
     }
 
     public function test_an_expiring_token_is_refreshed_first_and_the_new_one_is_stored(): void
@@ -248,10 +245,9 @@ class DiscordIntegrationTest extends TestCase
             'discord.com/api/v10/users/@me/relationships' => Http::response([]),
         ]);
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
-        $this->assertSame('new-access', $user->refresh()->discord_access_token);
-        $this->assertSame('new-refresh', $user->discord_refresh_token);
+        $this->assertSame(['access' => 'new-access', 'refresh' => 'new-refresh'], SealedCredential::openJson($user->refresh()->discord_credentials_ciphertext, self::CK));
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/relationships') && $r->hasHeader('Authorization', 'Bearer new-access'));
     }
 
@@ -260,13 +256,12 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         Http::fake(['discord.com/api/v10/users/@me/relationships' => Http::response(['message' => '401: Unauthorized'], 401)]);
 
-        $response = $this->actingAs($user)->postJson('/settings/discord/sync');
+        $response = $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK]);
 
         $response->assertStatus(422);
         $this->assertStringContainsString('Connect it again', $response->json('message'));
         $user->refresh();
-        $this->assertNull($user->discord_access_token);
-        $this->assertNull($user->discord_refresh_token);
+        $this->assertNull($user->discord_credentials_ciphertext);
     }
 
     public function test_a_discord_outage_keeps_the_connection(): void
@@ -274,9 +269,9 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         Http::fake(['discord.com/api/v10/users/@me/relationships' => Http::response('boom', 503)]);
 
-        $this->actingAs($user)->postJson('/settings/discord/sync')->assertStatus(422);
+        $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK])->assertStatus(422);
 
-        $this->assertSame(self::ACCESS, $user->refresh()->discord_access_token);
+        $this->assertNotNull($user->refresh()->discord_credentials_ciphertext);
     }
 
     public function test_errors_never_contain_tokens_or_the_client_secret(): void
@@ -284,7 +279,7 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         Http::fake(['discord.com/api/v10/users/@me/relationships' => Http::response('token '.self::ACCESS.' client-secret-xyz', 500)]);
 
-        $body = $this->actingAs($user)->postJson('/settings/discord/sync')->getContent();
+        $body = $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK])->getContent();
 
         foreach ([self::ACCESS, self::REFRESH, 'client-secret-xyz'] as $secret) {
             $this->assertStringNotContainsString($secret, $body);
@@ -293,11 +288,11 @@ class DiscordIntegrationTest extends TestCase
 
     public function test_sync_needs_a_connection_and_a_field(): void
     {
-        $this->actingAs($this->owner(connected: false))->postJson('/settings/discord/sync')->assertStatus(422);
+        $this->actingAs($this->owner(connected: false))->postJson('/settings/discord/sync', ['credential_key' => self::CK])->assertStatus(422);
 
         $user = $this->owner();
         $user->forceFill(['discord_user_id_definition_id' => null])->save();
-        $this->actingAs($user)->postJson('/settings/discord/sync')->assertStatus(422);
+        $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK])->assertStatus(422);
     }
 
     public function test_the_authorize_redirect_asks_for_the_right_scopes_and_remembers_state(): void
@@ -327,7 +322,7 @@ class DiscordIntegrationTest extends TestCase
 
         // The redirect leaves no moment to seal: nothing is stored on the user until the browser sends its key.
         $user->refresh();
-        $this->assertNull($user->discord_access_token);
+        $this->assertNull($user->discord_credentials_ciphertext);
         $this->assertNull($user->discord_credentials_ciphertext);
         $this->assertTrue(app(DiscordSyncService::class)->hasPendingSeal($user));
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/oauth2/token') && $r['code'] === 'abc' && $r['grant_type'] === 'authorization_code');
@@ -337,8 +332,6 @@ class DiscordIntegrationTest extends TestCase
 
         $user->refresh();
         $this->assertSame(['access' => self::ACCESS, 'refresh' => self::REFRESH], SealedCredential::openJson($user->discord_credentials_ciphertext, self::CK));
-        $this->assertNull(DB::table('users')->where('id', $user->id)->value('discord_access_token'));
-        $this->assertNull(DB::table('users')->where('id', $user->id)->value('discord_refresh_token'));
         $this->assertStringNotContainsString(self::ACCESS, (string) DB::table('users')->where('id', $user->id)->value('discord_credentials_ciphertext'));
         $this->assertArrayNotHasKey('discord_credentials_ciphertext', $user->toArray());
         $this->assertSame('The Owner', $user->discord_account_name);
@@ -386,19 +379,7 @@ class DiscordIntegrationTest extends TestCase
 
         $user->refresh();
         $this->assertSame(['access' => 'new-access', 'refresh' => 'new-refresh'], SealedCredential::openJson($user->discord_credentials_ciphertext, self::CK));
-        $this->assertNull($user->discord_access_token);
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/relationships') && $r->hasHeader('Authorization', 'Bearer new-access'));
-    }
-
-    public function test_a_sealed_grant_gets_no_background_sync(): void
-    {
-        Queue::fake();
-        $user = $this->owner(connected: false);
-        $user->forceFill(['discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => 'a', 'refresh' => 'r'], self::CK)])->save();
-
-        app(DiscordSyncService::class)->maybeQueue($user->refresh());
-
-        Queue::assertNothingPushed();
     }
 
     public function test_the_callback_rejects_a_wrong_state_and_a_grant_without_the_friends_scope(): void
@@ -413,7 +394,7 @@ class DiscordIntegrationTest extends TestCase
         Http::fake(['discord.com/api/v10/oauth2/token' => Http::response(['access_token' => 'a', 'refresh_token' => 'r', 'expires_in' => 1, 'scope' => 'identify'])]);
         $this->actingAs($user)->withSession(['discord_oauth_state' => 'good'])
             ->get('/settings/discord/callback?code=abc&state=good')->assertSessionHasErrors('discord');
-        $this->assertNull($user->refresh()->discord_access_token);
+        $this->assertNull($user->refresh()->discord_credentials_ciphertext);
         $this->assertFalse(app(DiscordSyncService::class)->hasPendingSeal($user));
     }
 
@@ -421,23 +402,33 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         Http::fake(['discord.com/api/v10/oauth2/token/revoke' => Http::response([])]);
+
+        $this->actingAs($user)->delete('/settings/discord', ['credential_key' => self::CK])->assertRedirect();
+
+        $user->refresh();
+        $this->assertNull($user->discord_credentials_ciphertext);
+        $this->assertSame(1, DiscordFriend::count());
+        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/token/revoke') && $r['token'] === self::REFRESH);
+    }
+
+    public function test_disconnecting_with_the_vault_locked_forgets_the_grant_without_revoking_it(): void
+    {
+        $user = $this->owner();
+        Http::fake();
 
         $this->actingAs($user)->delete('/settings/discord')->assertRedirect();
 
-        $user->refresh();
-        $this->assertNull($user->discord_access_token);
-        $this->assertNull($user->discord_refresh_token);
-        $this->assertSame(1, DiscordFriend::count());
-        Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/token/revoke') && $r['token'] === self::REFRESH);
+        $this->assertNull($user->refresh()->discord_credentials_ciphertext);
+        Http::assertNothingSent();
     }
 
     public function test_pending_friends_are_listed_sorted_and_complete_settles_only_the_owners_own(): void
     {
         $user = $this->owner();
         $this->fakeFriends([self::NEW, self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $list = $this->actingAs($user)->getJson('/dashboard/discord/friends')->assertOk()->json('friends');
         // Sorted case-insensitively by nickname, else name: "friend 01" (OLD) before "nick" (NEW).
@@ -459,34 +450,11 @@ class DiscordIntegrationTest extends TestCase
         $this->assertSame([], $this->actingAs($user)->getJson('/dashboard/discord/friends')->json('friends'));
     }
 
-    public function test_a_background_sync_is_queued_when_stale_and_not_again_during_the_cooldown(): void
-    {
-        Queue::fake();
-        Cache::flush();
-        $user = $this->owner();
-
-        $this->actingAs($user)->get('/dashboard/connections')->assertOk();
-        $this->actingAs($user)->get('/dashboard/connections')->assertOk();
-
-        Queue::assertPushed(SyncDiscordFriends::class, 1);
-    }
-
-    public function test_nothing_is_queued_when_fresh_or_not_connected(): void
-    {
-        Queue::fake();
-        $fresh = $this->owner();
-        $fresh->forceFill(['discord_synced_at' => now()->subMinutes(5)])->save();
-        app(DiscordSyncService::class)->maybeQueue($fresh);
-        app(DiscordSyncService::class)->maybeQueue($this->owner(connected: false));
-
-        Queue::assertNothingPushed();
-    }
-
-    public function test_a_background_sync_adds_new_people_but_never_refreshes_existing_ones(): void
+    public function test_an_only_new_sync_adds_new_people_but_never_refreshes_existing_ones(): void
     {
         $user = $this->owner();
         $this->fakeFriend('100000000000000501', 'Old Name', 'oldname');
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         Http::swap($factory = new Factory);
         $factory->preventStrayRequests();
@@ -496,7 +464,7 @@ class DiscordIntegrationTest extends TestCase
             ['id' => '3', 'type' => 2, 'user' => ['id' => '100000000000000503', 'username' => 'nope', 'global_name' => null, 'avatar' => null]],
         ])]);
 
-        (new SyncDiscordFriends($user->id))->handle(app(DiscordSyncService::class));
+        app(DiscordSyncService::class)->sync($user, onlyNew: true, credentialKey: self::CK);
 
         $existing = DiscordFriend::where('user_id', $user->id)->where('discord_user_id_hash', DiscordUserId::hash('100000000000000501'))->first();
         $this->assertSame('oldname', $existing->username);
@@ -512,17 +480,17 @@ class DiscordIntegrationTest extends TestCase
         $this->fakeFriends([self::OLD]);
 
         for ($i = 0; $i < 6; $i++) {
-            $this->actingAs($user)->postJson('/settings/discord/sync')->assertOk();
+            $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK])->assertOk();
         }
 
-        $this->actingAs($user)->postJson('/settings/discord/sync')->assertStatus(429);
+        $this->actingAs($user)->postJson('/settings/discord/sync', ['credential_key' => self::CK])->assertStatus(429);
     }
 
     public function test_the_export_includes_friends_and_the_account_name_but_never_a_token(): void
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $files = [];
         $zip = \Mockery::mock(ZipStream::class);
@@ -548,7 +516,7 @@ class DiscordIntegrationTest extends TestCase
         $linked = $this->connectionWith($user, self::LINKED);
         $stranger = $this->connectionWith($user, '100000000000000077'); // not one of the friends, never looked up
         $this->fakeFriends([self::OLD, self::LINKED]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $profiles = app(DiscordSyncService::class)->summary($user->refresh())['profiles'];
 
@@ -581,7 +549,7 @@ class DiscordIntegrationTest extends TestCase
             'discord_id' => Crypt::encryptString(self::NEW), 'created_at' => now(), 'updated_at' => now(),
         ]);
         $this->fakeFriends([self::NEW]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $profile = app(DiscordSyncService::class)->summary($user->refresh())['profiles'][$connection->id][0];
 
@@ -594,7 +562,7 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         $mine = $this->connectionWith($user, self::OLD);
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         DiscordFriend::where('user_id', $user->id)->update(['status' => DiscordFriend::DISMISSED]);
 
         // Someone else's connection with the same id has no friend row of their own: a bare placeholder,
@@ -650,7 +618,7 @@ class DiscordIntegrationTest extends TestCase
         $other = $this->connectionWith($user, self::OLD);
         $this->fakeFriend(self::LINKED, 'Maple Sparrow', 'maplesparrow', 'Mabel');
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         // Their display name and username, but not your private nickname for them; nothing on connections that aren't theirs.
         $this->assertSame(['Maple Sparrow', 'maplesparrow'], $this->highlightTokens($user, $connection));
@@ -665,10 +633,10 @@ class DiscordIntegrationTest extends TestCase
         ConnectionAttributeValue::create(['connection_id' => $connection->id, 'attribute_definition_id' => $user->highlight_identifier_definition_id, 'identifier_list_value' => ['Mom']]);
 
         $this->fakeFriend(self::LINKED, 'Maple Sparrow', 'maplesparrow');
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $this->fakeFriend(self::LINKED, 'Maple Finch', 'maplesparrow');
-        app(DiscordSyncService::class)->sync($user);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(['Mom', 'Maple Sparrow', 'maplesparrow', 'Maple Finch'], $this->highlightTokens($user, $connection), 'copies are kept, nothing is removed or duplicated');
     }
@@ -681,7 +649,7 @@ class DiscordIntegrationTest extends TestCase
         ConnectionAttributeValue::create(['connection_id' => $connection->id, 'attribute_definition_id' => $user->highlight_identifier_definition_id, 'identifier_list_value' => ['MAPLE SPARROW']]);
         $this->fakeFriend(self::LINKED, 'maple sparrow', null);
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(['MAPLE SPARROW'], $this->highlightTokens($user, $connection));
     }
@@ -692,7 +660,7 @@ class DiscordIntegrationTest extends TestCase
         $connection = $this->connectionWith($user, self::LINKED);
         $this->fakeFriend(self::LINKED, 'Maple Sparrow', 'maplesparrow');
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(1, ConnectionAttributeValue::where('connection_id', $connection->id)->count(), 'only the Discord id row exists');
     }
@@ -702,7 +670,7 @@ class DiscordIntegrationTest extends TestCase
         $user = $this->owner();
         $this->withHighlightField($user);
         $this->fakeFriend(self::NEW, 'Plum Finch', 'plumfinch');
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $friend = DiscordFriend::where('user_id', $user->id)->firstOrFail();
 
         // The browser links the friend by putting their id on a connection, then reports it as done.
@@ -718,11 +686,11 @@ class DiscordIntegrationTest extends TestCase
         $this->withHighlightField($user);
         $connection = $this->connectionWith($user, self::LINKED);
         $this->fakeFriend(self::LINKED, 'Maple Sparrow', 'maplesparrow');
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         DiscordFriend::where('user_id', $user->id)->update(['status' => DiscordFriend::DISMISSED]);
         ConnectionAttributeValue::where('connection_id', $connection->id)->where('attribute_definition_id', $user->highlight_identifier_definition_id)->delete();
 
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame(['Maple Sparrow', 'maplesparrow'], $this->highlightTokens($user, $connection));
     }
@@ -781,7 +749,7 @@ class DiscordIntegrationTest extends TestCase
     {
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $before = $this->rowFor($user, self::OLD)->only(['username', 'global_name', 'is_blocked', 'synced_at']);
 
         $response = $this->actingAs($user)->postJson('/settings/discord/import', [
@@ -862,7 +830,7 @@ class DiscordIntegrationTest extends TestCase
         config(['services.discord.bot_token' => self::BOT]);
         $user = $this->owner();
         $this->fakeFriends([self::OLD]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $this->assertNotNull($this->rowFor($user, self::OLD)->synced_at);
 
         $this->actingAs($user)->postJson('/settings/discord/import', ['entries' => [$this->entry(self::NEW, 'blocked', ['avatar' => null])]])->assertOk();
@@ -970,7 +938,7 @@ class DiscordIntegrationTest extends TestCase
         $this->withHighlightField($user);
         $connection = $this->connectionWith($user, self::NEW);
         $this->fakeFriend(self::NEW, 'Plum Finch', 'plumfinch', 'Plummy');
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
         $this->fakeLookup(self::NEW, body: ['id' => self::NEW, 'username' => 'plumfinch2', 'global_name' => 'Plum Finch the Second', 'avatar' => null]);
 
         $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/discord/lookup")->assertOk();
@@ -990,7 +958,7 @@ class DiscordIntegrationTest extends TestCase
         $this->actingAs($user)->postJson("/dashboard/connections/{$connection->id}/discord/lookup")->assertOk();
 
         $this->fakeFriends([self::NEW]);
-        app(DiscordSyncService::class)->sync($user);
+        app(DiscordSyncService::class)->sync($user, credentialKey: self::CK);
 
         $this->assertSame([self::NEW => 'created'], $this->statuses($user), 'already on a connection, so settled');
         $this->assertSame(1, DiscordFriend::count());
@@ -1025,7 +993,7 @@ class DiscordIntegrationTest extends TestCase
         $this->assertStringContainsString('rejected the bot token', $rejected->json('message'));
         $this->assertStringNotContainsString(self::BOT, $rejected->getContent());
         $this->assertSame(0, DiscordFriend::count());
-        $this->assertNotNull($user->refresh()->discord_access_token, 'a failed lookup never disconnects the owner');
+        $this->assertNotNull($user->refresh()->discord_credentials_ciphertext, 'a failed lookup never disconnects the owner');
     }
 
     public function test_one_owner_cannot_look_up_through_another_owners_connection(): void

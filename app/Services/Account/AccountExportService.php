@@ -124,17 +124,16 @@ class AccountExportService
                 'discord_user_id_definition_id' => $user->discord_user_id_definition_id,
                 'telegram_user_id_definition_id' => $user->telegram_user_id_definition_id,
                 'steam_user_id_definition_id' => $user->steam_user_id_definition_id,
-                'vrcx_base_url' => $user->vrcx_base_url,
                 'vrcx_auto_create_friends' => $user->vrcx_auto_create_friends,
                 'vrcx_friends_source_id' => $user->vrcx_friends_source_id,
                 // Whether a Discord account is connected, and whose. The OAuth tokens are never exported.
-                'discord_connected' => $user->discord_refresh_token !== null || $user->discord_credentials_ciphertext !== null,
+                'discord_connected' => $user->discord_credentials_ciphertext !== null,
                 'discord_account_name' => $user->discord_account_name,
                 // Whether a Telegram account is logged in, and whose. The session string is never exported.
-                'telegram_connected' => $user->telegram_session !== null || $user->telegram_session_ciphertext !== null,
+                'telegram_connected' => $user->telegram_session_ciphertext !== null,
                 'telegram_account_name' => $user->telegram_account_name,
                 // Whether a Steam API key is stored, and whose profile it reads. The key itself is never exported.
-                'steam_connected' => $user->steam_api_key !== null || $user->steam_api_key_ciphertext !== null,
+                'steam_connected' => $user->steam_api_key_ciphertext !== null,
                 'steam_id' => $user->steam_id,
                 'steam_account_name' => $user->steam_account_name,
                 'highlight_clause_pattern' => $user->highlight_clause_pattern,
@@ -464,7 +463,7 @@ class AccountExportService
     {
         return [
             'tier' => 'server-decrypted',
-            'note' => 'VRChat accounts linked to your connections, as cached from your VRCX server. Your VRCX API key is never exported.',
+            'note' => 'VRChat accounts linked to your connections, as cached from your VRCX server. Your VRCX server address and API key are sealed in your browser and never exported.',
             'records' => ConnectionVrchatProfile::whereIn('connection_id', $user->connections()->select('id'))->get()
                 ->map(fn ($p) => [
                     'id' => $p->id,

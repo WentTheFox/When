@@ -212,8 +212,8 @@ const syncedAt = computed(() => (props.discord.synced_at ? new Date(props.discor
       people who are not your friends, and needs no connected account. Those people are never added to the friends waiting to be linked.
     </p>
     <p class="small text-muted">
-      In the background, opening Connections only picks up <strong>new</strong> friends and blocked accounts we are not tracking yet; it never
-      refreshes anyone's avatar or name. To refresh those, press <strong>Sync now</strong> here, or <strong>Sync</strong> on a connection's Discord card.
+      <strong>Sync now</strong> picks up friends and blocked accounts we are not tracking yet and refreshes avatars and names; so does
+      <strong>Sync</strong> on a connection's Discord card.
     </p>
     <p class="small text-muted">
       The server asks Discord for your friend list (the <code>identify</code> and <code>relationships.read</code> permissions) and stores the

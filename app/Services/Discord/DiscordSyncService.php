@@ -2,7 +2,6 @@
 
 namespace App\Services\Discord;
 
-use App\Jobs\SyncDiscordFriends;
 use App\Models\Connection;
 use App\Models\ConnectionAttributeValue;
 use App\Models\ConnectionVrchatProfile;
@@ -23,19 +22,13 @@ use Illuminate\Support\Facades\Log;
  * without a connection can be linked or turned into one. The browser does that
  * part: it alone can read and encrypt connection names.
  *
- * Two ways in: the owner's "Sync now" (full: also refreshes names, avatars and blocked flags of
- * everyone already tracked), and a background sync queued by request traffic (see maybeQueue) that
- * only adds people not tracked at all yet and never touches existing rows. Every friend is remembered,
+ * One way in, the owner's "Sync now" (it also refreshes names, avatars and blocked flags of everyone already
+ * tracked): the grant is sealed in the browser (§0.1), so a sync only runs on a request that carries the key,
+ * never in the background. Every friend is remembered,
  * so deleting a connection never turns its friend "new" again, and a sync never deletes anything.
  */
 class DiscordSyncService
 {
-    /** An automatic sync is queued when the last one is older than this. */
-    public const STALE_AFTER_MINUTES = 30;
-
-    /** After an attempt (success or not), no automatic retry for this long. */
-    private const AUTO_COOLDOWN_MINUTES = 10;
-
     /** Most ids one blocked-users import accepts. */
     public const IMPORT_MAX = 2000;
 
@@ -56,7 +49,7 @@ class DiscordSyncService
 
     public function isConnected(User $user): bool
     {
-        return $this->isSealed($user) || ($user->discord_refresh_token !== null && $user->discord_access_token !== null);
+        return $this->isSealed($user);
     }
 
     /** The grant is sealed in the browser (§0.1); otherwise it is still the server-encrypted one. */
@@ -66,7 +59,7 @@ class DiscordSyncService
     }
 
     /**
-     * The grant's tokens for this request: opened with the credential key the browser sent, or the legacy server-encrypted ones.
+     * The grant's tokens for this request, opened with the credential key the browser sent.
      *
      * @return array{access: string, refresh: string}
      *
@@ -75,7 +68,7 @@ class DiscordSyncService
     private function tokensFor(User $user, ?string $credentialKey): array
     {
         if (! $this->isSealed($user)) {
-            return ['access' => (string) $user->discord_access_token, 'refresh' => (string) $user->discord_refresh_token];
+            throw new DiscordException('Connect your Discord account in Settings first.');
         }
 
         if ($credentialKey === null || $credentialKey === '') {
@@ -94,21 +87,6 @@ class DiscordSyncService
     public function isConfigured(User $user): bool
     {
         return DiscordClient::isConfigured() && $this->isConnected($user) && $user->discord_user_id_definition_id !== null;
-    }
-
-    /** Queues a background sync (new people only) if this owner's friend list is stale and nobody tried recently. */
-    public function maybeQueue(User $user): void
-    {
-        // A sealed grant cannot be opened without the owner present: no background sync for it.
-        if (! $this->isConfigured($user) || $this->isSealed($user)) {
-            return;
-        }
-
-        $stale = $user->discord_synced_at === null || $user->discord_synced_at->lt(now()->subMinutes(self::STALE_AFTER_MINUTES));
-
-        if ($stale && Cache::add("discord-auto-sync:{$user->id}", 1, now()->addMinutes(self::AUTO_COOLDOWN_MINUTES))) {
-            SyncDiscordFriends::dispatch($user->id);
-        }
     }
 
     /**
@@ -231,9 +209,6 @@ class DiscordSyncService
 
         $user->forceFill([
             'discord_credentials_ciphertext' => $sealed,
-            // The server-encrypted copy is gone for good: only the browser can open the grant now.
-            'discord_access_token' => null,
-            'discord_refresh_token' => null,
             'discord_token_expires_at' => Carbon::parse($pending['expires_at']),
             'discord_account_name' => $pending['name'],
             'discord_synced_at' => null,
@@ -601,24 +576,16 @@ class DiscordSyncService
     /** @param array{access_token: string, refresh_token: string, expires_at: Carbon, scope: string} $tokens */
     private function storeTokens(User $user, array $tokens, ?string $credentialKey): void
     {
-        // Refreshed tokens are kept in the form the grant was stored in.
-        $user->forceFill($this->isSealed($user)
-            ? [
-                'discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => $tokens['access_token'], 'refresh' => $tokens['refresh_token']], (string) $credentialKey),
-                'discord_token_expires_at' => $tokens['expires_at'],
-            ]
-            : [
-                'discord_access_token' => $tokens['access_token'],
-                'discord_refresh_token' => $tokens['refresh_token'],
-                'discord_token_expires_at' => $tokens['expires_at'],
-            ])->save();
+        // Refreshed tokens are sealed again with the same key.
+        $user->forceFill([
+            'discord_credentials_ciphertext' => SealedCredential::sealJson(['access' => $tokens['access_token'], 'refresh' => $tokens['refresh_token']], (string) $credentialKey),
+            'discord_token_expires_at' => $tokens['expires_at'],
+        ])->save();
     }
 
     private function forgetTokens(User $user): void
     {
         $user->forceFill([
-            'discord_access_token' => null,
-            'discord_refresh_token' => null,
             'discord_credentials_ciphertext' => null,
             'discord_token_expires_at' => null,
             'discord_account_name' => null,
@@ -730,7 +697,7 @@ class DiscordSyncService
     /**
      * What the Connections and Settings pages show.
      *
-     * @return array{available: bool, connected: bool, sealed: bool, legacy: bool, seal_pending: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, lookup_available: bool, field: array{id: string, type: string}|null, profiles: array<string, list<array{discord_user_id: string, known: bool, username: ?string, global_name: ?string, nickname: ?string, picture_url: ?string}>>}
+     * @return array{available: bool, connected: bool, sealed: bool, seal_pending: bool, configured: bool, account_name: ?string, synced_at: ?string, pending_friends: int, lookup_available: bool, field: array{id: string, type: string}|null, profiles: array<string, list<array{discord_user_id: string, known: bool, username: ?string, global_name: ?string, nickname: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -743,10 +710,8 @@ class DiscordSyncService
             // The server has a bot token, so a connection's Discord card can look a user up by id.
             'lookup_available' => DiscordClient::canLookUp(),
             'connected' => $this->isConnected($user),
-            // Sealed in the browser: syncing needs the vault unlocked (no automatic background sync).
+            // Sealed in the browser: syncing needs the vault unlocked.
             'sealed' => $this->isSealed($user),
-            // Connected before sealing existed: the browser should seal it on next unlock.
-            'legacy' => $user->discord_refresh_token !== null && ! $this->isSealed($user),
             // Discord just sent the owner back: the browser must now send the key that seals the grant.
             'seal_pending' => $this->hasPendingSeal($user),
             'configured' => $this->isConfigured($user),

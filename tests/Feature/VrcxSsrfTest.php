@@ -9,12 +9,14 @@ use App\Services\Vrcx\VrcxClient;
 use App\Services\Vrcx\VrcxException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Tests\Concerns\SealsVrcxCredentials;
 use Tests\TestCase;
 
 /** The owner supplies the VRCX server's URL and the app calls it, so it gets the same SSRF guard as calendar URLs. */
 class VrcxSsrfTest extends TestCase
 {
     use RefreshDatabase;
+    use SealsVrcxCredentials;
 
     private function resolveEverythingTo(string $ip, bool $allowPrivate = false): void
     {
@@ -28,10 +30,10 @@ class VrcxSsrfTest extends TestCase
 
         $this->actingAs($user)
             ->from('/settings')
-            ->patch('/settings/vrcx', ['vrcx_base_url' => 'http://127.0.0.1:8080'])
+            ->patch('/settings/vrcx', $this->sealedPayload('http://127.0.0.1:8080'))
             ->assertSessionHasErrors('vrcx_base_url');
 
-        $this->assertNull($user->fresh()->vrcx_base_url);
+        $this->assertNull($user->fresh()->vrcx_credentials_ciphertext);
         Http::assertNothingSent();
     }
 
@@ -43,7 +45,7 @@ class VrcxSsrfTest extends TestCase
 
         $this->actingAs($user)
             ->from('/settings')
-            ->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test'])
+            ->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test'))
             ->assertSessionHasErrors('vrcx_base_url');
 
         Http::assertNothingSent();
@@ -130,10 +132,10 @@ class VrcxSsrfTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)
-            ->patch('/settings/vrcx', ['vrcx_base_url' => 'https://vrcx.example.test:8443'])
+            ->patch('/settings/vrcx', $this->sealedPayload('https://vrcx.example.test:8443'))
             ->assertSessionHasNoErrors();
 
-        $this->assertSame('https://vrcx.example.test:8443', $user->fresh()->vrcx_base_url);
+        $this->assertSame('https://vrcx.example.test:8443', $this->openVrcx($user)['base_url']);
     }
 
     public function test_the_dev_switch_is_ignored_in_production(): void
