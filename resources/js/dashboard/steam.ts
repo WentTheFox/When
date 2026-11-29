@@ -8,6 +8,8 @@ export interface SteamProfile {
   known: boolean;
   name: string | null;
   picture_url: string | null;
+  /** When the server last asked Steam about this person, as an ISO date; null when never. */
+  synced_at: string | null;
 }
 
 export interface SteamSummary {

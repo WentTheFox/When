@@ -32,7 +32,7 @@ import ConnectionVrchat from './ConnectionVrchat.vue';
 import type { DiscordProfile } from './discord';
 import ConnectionSteam from './ConnectionSteam.vue';
 import ConnectionTelegram from './ConnectionTelegram.vue';
-import type { SteamProfile, SteamSummary } from './steam';
+import type { SteamProfile } from './steam';
 import type { TelegramProfile, TelegramSummary } from './telegram';
 import type { VrchatProfile, VrchatSummary } from './vrchat';
 import { requestConfirm } from './confirmModal';
@@ -113,7 +113,6 @@ const props = defineProps<{
   telegramCanSync?: boolean;
   /** Linked Steam friends with their avatar and name (§0.2 tier, not E2EE). */
   steamProfiles?: SteamProfile[];
-  steamSyncedAt?: string | null;
   /** Connected to Steam with an ID field chosen: the Steam card offers a Sync button. */
   steamCanSync?: boolean;
 }>();
@@ -133,8 +132,8 @@ const emit = defineEmits<{
   discordSynced: [string, DiscordProfile[]];
   /** The Telegram card ran a sync: the whole new summary. */
   telegramSynced: [TelegramSummary];
-  /** The Steam card ran a sync: the whole new summary. */
-  steamSynced: [SteamSummary];
+  /** The Steam card looked this connection's IDs up: its connection id and the new profiles. */
+  steamSynced: [string, SteamProfile[]];
 }>();
 
 const { getRecordKey, vaultUnlocked } = useVault();
@@ -783,10 +782,10 @@ async function remove(): Promise<void> {
     </BFormGroup>
     <BFormGroup v-if="steamProfiles?.length" label="Steam" class="mb-3">
       <ConnectionSteam
+        :connection-id="connection.id"
         :profiles="steamProfiles"
-        :synced-at="steamSyncedAt ?? null"
         :can-sync="steamCanSync ?? false"
-        @synced="emit('steamSynced', $event)"
+        @synced="emit('steamSynced', connection.id, $event)"
       />
     </BFormGroup>
     <!-- Everything above is built in; the fields below are the owner's own, so they get their own heading. -->

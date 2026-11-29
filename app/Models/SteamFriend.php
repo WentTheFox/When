@@ -11,7 +11,7 @@ use Illuminate\Support\Carbon;
  * A Steam friend the sync has seen (§0.2 tier, APP_KEY-encrypted at rest; steam_user_id_hash is the lookup key).
  *
  * status: 'pending' = waiting for the owner, 'created' = they have a connection, 'dismissed' = the owner chose
- * not to add them. avatar_url is a Steam CDN image URL (see SteamClient::safeAvatar).
+ * not to add them, 'lookup' = asked about by id from a connection and not (yet) a friend. avatar_url is a Steam CDN image URL (see SteamClient::safeAvatar).
  *
  * @property string $id
  * @property string $user_id
@@ -52,6 +52,9 @@ class SteamFriend extends Model
     public const CREATED = 'created';
 
     public const DISMISSED = 'dismissed';
+
+    /** Looked up by id from a connection (not on the friends list): never offered as a pending friend. */
+    public const LOOKUP = 'lookup';
 
     protected $fillable = [
         'user_id',

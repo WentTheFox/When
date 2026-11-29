@@ -388,7 +388,9 @@ class SteamIntegrationTest extends TestCase
 
         $summary = app(SteamSyncService::class)->summary($user->refresh());
 
-        $this->assertSame([['steam_user_id' => self::OLD, 'known' => true, 'name' => 'Persona02', 'picture_url' => self::AVATAR]], $summary['profiles'][$connection->id]);
+        $profile = $summary['profiles'][$connection->id][0];
+        $this->assertSame(['steam_user_id' => self::OLD, 'known' => true, 'name' => 'Persona02', 'picture_url' => self::AVATAR], array_diff_key($profile, ['synced_at' => 1]));
+        $this->assertNotNull($profile['synced_at']);
         $this->assertArrayNotHasKey('api_key', $summary);
         $this->assertStringNotContainsString(self::KEY, json_encode($summary));
     }
@@ -602,5 +604,118 @@ class SteamIntegrationTest extends TestCase
 
         $this->actingAs($user)->delete(route('settings.steam.destroy'))->assertRedirect();
         $this->assertNull($user->refresh()->steam_id);
+    }
+
+    public function test_a_connections_steam_id_can_be_looked_up_on_its_own_even_for_a_non_friend(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::NEW);
+        $factory = $this->fakeSteam([self::NEW]);
+
+        $response = $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])->assertOk();
+
+        $profile = $response->json('profiles.0');
+        $this->assertSame(['steam_user_id' => self::NEW, 'known' => true, 'name' => 'Persona04', 'picture_url' => self::AVATAR], array_diff_key($profile, ['synced_at' => 1]));
+        $this->assertNotNull($profile['synced_at']);
+        $this->assertStringNotContainsString(self::KEY, $response->getContent());
+
+        // One call about that id alone: the friends list is not read, and nobody else is asked about.
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetPlayerSummaries') && $r['steamids'] === self::NEW && $r['key'] === self::KEY);
+        $factory->assertNotSent(fn (Request $r) => str_contains($r->url(), 'GetFriendList'));
+
+        // Remembered, but never offered as a friend to add.
+        $this->assertSame([self::NEW => 'lookup'], $this->statuses($user));
+        $this->actingAs($user)->getJson(route('dashboard.steam.friends'))->assertJson(['friends' => []]);
+        $this->assertSame(0, app(SteamSyncService::class)->summary($user)['pending_friends']);
+    }
+
+    public function test_a_lookup_refreshes_a_known_friend_without_changing_their_status(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::OLD);
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
+        SteamFriend::where('user_id', $user->id)->get()->each(fn (SteamFriend $f) => $f->forceFill(['status' => SteamFriend::DISMISSED, 'persona_name' => 'Stale'])->save());
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])
+            ->assertOk()->assertJsonPath('profiles.0.name', 'Persona02');
+
+        $this->assertSame([self::OLD => 'dismissed'], $this->statuses($user));
+    }
+
+    public function test_a_looked_up_person_who_turns_out_to_be_a_friend_becomes_a_linked_friend_at_the_next_full_sync(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::OLD);
+        $this->fakeSteam([self::OLD]);
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])->assertOk();
+        $this->assertSame([self::OLD => 'lookup'], $this->statuses($user));
+
+        $this->fakeSteam([self::OLD]);
+        app(SteamSyncService::class)->sync($user, credentialKey: self::CK);
+
+        $this->assertSame([self::OLD => 'created'], $this->statuses($user));
+        $this->assertSame(1700000000, SteamFriend::where('user_id', $user->id)->first()->friend_since->getTimestamp());
+    }
+
+    public function test_a_lookup_keeps_a_hostile_avatar_out(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, '76561190000000099');
+        $this->fakeSteam([self::OLD]);
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])
+            ->assertOk()->assertJsonPath('profiles.0.name', 'Evil')->assertJsonPath('profiles.0.picture_url', null);
+    }
+
+    public function test_a_lookup_says_so_when_steam_has_no_such_profile_or_the_connection_has_no_id(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::NEW);
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response(['response' => ['players' => []]])]);
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'no profile'));
+        $this->assertSame([], $this->statuses($user));
+
+        $empty = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $empty->id), ['credential_key' => self::CK])
+            ->assertStatus(422)->assertJsonPath('message', 'This connection has no Steam user ID.');
+    }
+
+    public function test_a_lookup_needs_the_vault_key_and_forgets_a_key_steam_rejects(): void
+    {
+        $user = $this->owner();
+        $connection = $this->connectionWith($user, self::NEW);
+        $this->fakeSteam([self::NEW]);
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id))
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'Unlock your vault'));
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => str_repeat('B', 43).'='])
+            ->assertStatus(422)->assertJson(['reauth' => false]);
+        $this->assertNotNull($user->refresh()->steam_api_key_ciphertext);
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response('Forbidden', 403)]);
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $connection->id), ['credential_key' => self::CK])
+            ->assertStatus(422)->assertJson(['reauth' => true]);
+        $this->assertNull($user->refresh()->steam_api_key_ciphertext);
+    }
+
+    public function test_one_owner_cannot_look_up_anothers_connection_and_a_lookup_asks_about_at_most_ten_ids(): void
+    {
+        $user = $this->owner();
+        $theirs = $this->connectionWith($this->owner(), self::NEW);
+        $this->fakeSteam([self::NEW]);
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $theirs->id), ['credential_key' => self::CK])->assertNotFound();
+
+        $many = Connection::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
+        $ids = array_map(fn (int $i) => '765611900000001'.sprintf('%02d', $i), range(1, 14));
+        ConnectionAttributeValue::create(['connection_id' => $many->id, 'attribute_definition_id' => $user->steam_user_id_definition_id, 'identifier_list_value' => $ids]);
+        $factory = $this->fakeSteam($ids);
+
+        $this->actingAs($user)->postJson(route('dashboard.connections.steam.lookup', $many->id), ['credential_key' => self::CK])->assertOk();
+
+        $factory->assertSent(fn (Request $r) => str_contains($r->url(), 'GetPlayerSummaries') && count(explode(',', $r['steamids'])) === 10);
     }
 }

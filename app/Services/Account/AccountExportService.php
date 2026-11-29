@@ -527,7 +527,7 @@ class AccountExportService
     {
         return [
             'tier' => 'server-decrypted',
-            'note' => 'Steam friends seen by the sync, used to link or create connections. status: pending, created, or dismissed. Your Steam Web API key is never exported.',
+            'note' => 'Steam friends seen by the sync, used to link or create connections. status: pending, created, dismissed, or lookup (asked about by id from a connection, not on your friends list). Your Steam Web API key is never exported.',
             'records' => SteamFriend::where('user_id', $user->id)->get()->map(fn ($f) => [
                 'id' => $f->id,
                 'steam_user_id' => $f->steam_user_id,

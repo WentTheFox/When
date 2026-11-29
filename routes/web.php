@@ -265,6 +265,8 @@ Route::middleware('auth')->group(function () {
     Route::delete('/settings/steam', [SteamController::class, 'destroy'])->name('settings.steam.destroy');
     Route::post('/settings/steam/sync', [SteamController::class, 'syncNow'])
         ->middleware('throttle:6,1')->name('settings.steam.sync');
+    Route::post('/dashboard/connections/{connection}/steam/lookup', [SteamController::class, 'lookup'])
+        ->middleware('throttle:10,1')->name('dashboard.connections.steam.lookup');
     Route::get('/dashboard/steam', [SteamController::class, 'summary'])->name('dashboard.steam');
     Route::get('/dashboard/steam/friends', [SteamController::class, 'pendingFriends'])->name('dashboard.steam.friends');
     Route::post('/dashboard/steam/friends/complete', [SteamController::class, 'completeFriends'])->name('dashboard.steam.friends.complete');

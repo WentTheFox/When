@@ -1,41 +1,52 @@
 <script setup lang="ts">
 /**
- * A connection's linked Steam friends: avatar and persona name, as saved by the server from your Steam friends list
- * (§0.2 tier — not E2EE, unlike the rest of the card). An ID the sync has not seen is a placeholder. Nothing renders for a
- * connection with no Steam ID.
+ * A connection's linked Steam accounts: avatar and persona name, as saved by the server from your Steam friends list or
+ * an earlier lookup (§0.2 tier — not E2EE, unlike the rest of the card). An ID nobody has looked up yet is a
+ * placeholder, with a Sync button that asks Steam about the IDs on this connection only, using your own API key (so it
+ * works for people who are not your friends). Your key is sealed with the vault, so a sync needs it unlocked. Nothing
+ * renders for a connection with no Steam ID.
  */
 import axios from 'axios';
 import { BButton } from 'bootstrap-vue-next';
-import { ref } from 'vue';
-import { type SteamProfile, type SteamSummary } from './steam';
+import { computed, ref } from 'vue';
+import { ensureVaultUnlocked, withCredentialKey } from './sealedCredentials';
+import { type SteamProfile } from './steam';
 
-defineProps<{
+const props = defineProps<{
+  connectionId: string;
   profiles: SteamProfile[];
-  syncedAt: string | null;
-  /** The owner has connected Steam with an ID field chosen, so a sync can run. */
+  /** Steam is connected with an ID field chosen, so an ID can be looked up. */
   canSync?: boolean;
 }>();
-/** Steam only lists the whole friends list, so a sync here refreshes every friend: the new summary is handed up. */
-const emit = defineEmits<{ synced: [SteamSummary] }>();
+const emit = defineEmits<{ synced: [SteamProfile[]] }>();
+
+const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const syncing = ref(false);
 const syncError = ref('');
+const anyUnknown = computed(() => props.profiles.some((p) => !p.known));
 
 async function syncNow(): Promise<void> {
   syncing.value = true;
   syncError.value = '';
 
   try {
-    const { data } = await axios.post<SteamSummary>('/settings/steam/sync');
-    emit('synced', data);
+    if (!(await ensureVaultUnlocked())) {
+      syncError.value = 'Unlock your vault to sync: your Steam key is sealed with it.';
+      return;
+    }
+
+    const { data } = await axios.post<{ profiles: SteamProfile[] }>(
+      `/dashboard/connections/${props.connectionId}/steam/lookup`,
+      await withCredentialKey('steam'),
+    );
+    emit('synced', data.profiles);
   } catch (error) {
     syncError.value = axios.isAxiosError(error) ? (error.response?.data?.message ?? 'Sync failed.') : 'Sync failed.';
   } finally {
     syncing.value = false;
   }
 }
-
-const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
 <template>
@@ -53,17 +64,17 @@ const when = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle
       <div v-else class="rounded bg-body-secondary flex-shrink-0" style="width: 48px; height: 48px;" aria-hidden="true" />
       <div class="small">
         <div v-if="profile.known" class="fw-semibold">{{ profile.name ?? profile.steam_user_id }}</div>
-        <div v-else class="fw-semibold text-muted">Not in your synced friends</div>
+        <div v-else class="fw-semibold text-muted">Not looked up yet</div>
         <div class="text-muted font-monospace">{{ profile.steam_user_id }}</div>
+        <div :class="profile.synced_at ? 'text-muted' : 'text-warning-emphasis'">{{ profile.synced_at ? `Synced ${when.format(new Date(profile.synced_at))}` : 'Not synced yet' }}</div>
       </div>
     </div>
     <div class="small d-flex flex-wrap align-items-center gap-2">
       <BButton v-if="canSync" size="sm" variant="outline-secondary" :disabled="syncing" @click="syncNow">
-        {{ syncing ? 'Syncing…' : 'Sync all Steam friends' }}
+        {{ syncing ? 'Syncing…' : anyUnknown ? 'Sync' : 'Sync again' }}
       </BButton>
       <span class="text-muted">
-        <template v-if="profiles.some((p) => p.known)">{{ syncedAt ? `Friends synced ${when.format(new Date(syncedAt))}` : 'Synced' }}</template>
-        <template v-else>{{ canSync ? 'Reads your whole Steam friends list, not just this person' : 'Connect Steam in Settings to fill this in' }}</template>
+        {{ canSync ? 'Sync asks Steam about this ID' : 'Connect Steam in Settings to fill this in' }}
         · not end-to-end encrypted
       </span>
     </div>

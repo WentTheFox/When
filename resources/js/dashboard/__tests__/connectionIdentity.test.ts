@@ -9,8 +9,8 @@ const profiles: LinkedProfiles = {
   vrchat: [{ vrchat_user_id: 'usr_1', display_name: 'MapleInVR', picture_url: 'v.png' } as LinkedProfiles['vrchat'] extends (infer P)[] | undefined ? P : never],
   telegram: [{ telegram_user_id: '9', known: true, username: 'maple_t', name: null, picture_url: 't.png' }],
   steam: [
-    { steam_user_id: '76561190000000001', known: false, name: null, picture_url: null },
-    { steam_user_id: '76561190000000002', known: true, name: 'MapleSteam', picture_url: 's.png' },
+    { steam_user_id: '76561190000000001', known: false, name: null, picture_url: null, synced_at: null },
+    { steam_user_id: '76561190000000002', known: true, name: 'MapleSteam', picture_url: 's.png', synced_at: null },
   ],
 };
 

@@ -297,8 +297,8 @@ class SteamSyncService
                 'synced_at' => now(),
             ]);
 
-            // Only a pending one can still change status (a connection made by hand in the meantime settles it).
-            if ($row->status === SteamFriend::PENDING && $isLinked) {
+            // Only a pending one, or one looked up by id that turns out to be a friend, can still change status (a connection made by hand in the meantime settles it).
+            if (in_array($row->status, [SteamFriend::PENDING, SteamFriend::LOOKUP], true) && $isLinked) {
                 $row->status = SteamFriend::CREATED;
             }
 
@@ -378,7 +378,7 @@ class SteamSyncService
     /**
      * What the connection form shows per connection: every Steam friend on it that the sync has seen.
      *
-     * @return array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>
+     * @return array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string, synced_at: ?string}>>
      */
     private function profiles(User $user): array
     {
@@ -400,6 +400,7 @@ class SteamSyncService
                     'known' => $friend !== null,
                     'name' => $friend?->persona_name,
                     'picture_url' => $friend?->avatar_url,
+                    'synced_at' => $friend?->synced_at?->toIso8601String(),
                 ];
             }
         }
@@ -410,7 +411,7 @@ class SteamSyncService
     /**
      * One connection's Steam friends, as profiles() shapes them.
      *
-     * @return list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>
+     * @return list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string, synced_at: ?string}>
      */
     public function profilesFor(User $user, string $connectionId): array
     {
@@ -418,9 +419,79 @@ class SteamSyncService
     }
 
     /**
+     * Asks Steam about the Steam ids on one connection (the owner's own key: works for anyone with a public profile,
+     * friend or not), saves what Steam says so the connection form can show it, and adds the names as highlight tokens.
+     * A lookup never makes someone a pending friend, and says nothing about the friends list, so "friends since" is
+     * left alone. A key Steam rejects is forgotten, as in a full sync.
+     *
+     * @return list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string, synced_at: ?string}>
+     *
+     * @throws SteamException
+     */
+    public function lookup(User $user, string $connectionId, ?string $credentialKey = null): array
+    {
+        // A connection has a handful of ids at most; the cap keeps one click from becoming a burst of calls.
+        $ids = array_slice($this->idsByConnection($user)[$connectionId] ?? [], 0, 10);
+
+        if ($ids === []) {
+            throw new SteamException('This connection has no Steam user ID.');
+        }
+
+        $key = $this->keyFor($user, $credentialKey);
+
+        try {
+            $found = $this->client->summaries($key, $ids);
+        } catch (SteamException $e) {
+            if ($e->keyRejected) {
+                $this->forgetKey($user);
+            }
+
+            throw $e;
+        }
+
+        // Steam leaves out ids that have no profile: say so, instead of showing the same placeholder again.
+        if ($found === []) {
+            throw new SteamException('Steam has no profile with '.(count($ids) === 1 ? 'that ID.' : 'those IDs.'));
+        }
+
+        $known = SteamFriend::where('user_id', $user->id)->get()->keyBy('steam_user_id_hash');
+
+        foreach ($ids as $id) {
+            if (! isset($found[$id])) {
+                continue;
+            }
+
+            $hash = SteamUserId::hash($id);
+            $row = $known->get($hash);
+
+            if ($row === null) {
+                SteamFriend::create([
+                    'user_id' => $user->id,
+                    'steam_user_id_hash' => $hash,
+                    'steam_user_id' => $id,
+                    'persona_name' => $found[$id]['name'],
+                    'avatar_url' => $found[$id]['avatar'],
+                    'status' => SteamFriend::LOOKUP,
+                    'synced_at' => now(),
+                ]);
+            } else {
+                $row->update([
+                    'persona_name' => $found[$id]['name'] ?? $row->persona_name,
+                    'avatar_url' => $found[$id]['avatar'] ?? $row->avatar_url,
+                    'synced_at' => now(),
+                ]);
+            }
+        }
+
+        $this->addNameTokens($user);
+
+        return $this->profilesFor($user, $connectionId);
+    }
+
+    /**
      * What the Connections and Settings pages show. Never the API key.
      *
-     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
+     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string, synced_at: ?string}>>}
      */
     public function summary(User $user): array
     {

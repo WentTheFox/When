@@ -124,6 +124,23 @@ class SteamController extends Controller
         return response()->json(['ran' => $ran] + $this->sync->summary($user->refresh()));
     }
 
+    /**
+     * Looks up the Steam accounts on one connection by id (see SteamSyncService::lookup). Uses the owner's own key, so it
+     * carries the credential key the browser opens it with.
+     */
+    public function lookup(Request $request, string $connection): JsonResponse
+    {
+        $connection = $request->user()->connections()->where('id', $connection)->firstOrFail();
+
+        try {
+            $profiles = $this->sync->lookup($request->user(), $connection->id, $request->string('credential_key')->toString() ?: null);
+        } catch (SteamException $e) {
+            return response()->json(['message' => $e->getMessage(), 'reauth' => $e->keyRejected], 422);
+        }
+
+        return response()->json(['profiles' => $profiles]);
+    }
+
     /** Current state, for refreshing the page without a reload. */
     public function summary(Request $request): JsonResponse
     {
