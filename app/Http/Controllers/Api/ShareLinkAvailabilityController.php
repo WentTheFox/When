@@ -96,6 +96,8 @@ class ShareLinkAvailabilityController extends Controller
             'computed_range_start' => $cache->computed_range_start->toIso8601String(),
             'computed_range_end' => $cache->computed_range_end->toIso8601String(),
             'stale' => $isStale,
+            // Lets the owner's manual refresh tell a genuinely recomputed result from the old, still-fresh cache it replaces.
+            'computed_at' => $cache->encrypted_at->toIso8601String(),
             // Plaintext, not sensitive — same tier as availability_settings
             // (schedule shape, not content). Lets the viewer compare their
             // own timezone against the owner's, same as the source app.

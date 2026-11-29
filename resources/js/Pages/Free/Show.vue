@@ -152,6 +152,8 @@ interface ApiResponse {
   computed_range_start?: string;
   computed_range_end?: string;
   stale?: boolean;
+  /** When the cached result was computed — changes only when a recompute actually lands. */
+  computed_at?: string;
   timezone: string;
   /** False when the owner has never set a timezone — `timezone` above is still a valid IANA zone (defaults to 'UTC'), but that's a guess, not a real comparison point, so the match/offset note is suppressed rather than shown against it. */
   timezone_configured: boolean;
@@ -563,8 +565,12 @@ async function fetchWithPolling(): Promise<ApiResponse> {
 
 // ── Bootstrap ────────────────────────────────────────────────────────
 
+/** computed_at of the result currently on screen — forceRefresh() waits for this to change. */
+const appliedComputedAt = ref<string | null>(null);
+
 /** Shared by boot() and the owner's forceRefresh() poll below — decrypts and applies a 'ready' response, without touching the loading/error UI state either of those two callers manage differently. */
 async function applyReadyResponse(response: ApiResponse): Promise<void> {
+  appliedComputedAt.value = response.computed_at ?? null;
   ownerTimezoneInfo.value = { timezone: response.timezone, timezoneConfigured: response.timezone_configured };
 
   const key = await resolveContentKey();
@@ -680,18 +686,21 @@ const REFRESH_POLL_INTERVAL_MS = 2_000;
  * recompute dispatched by show() or refresh() finished), applying it in
  * place. Returns false if REFRESH_POLL_TIMEOUT_MS elapses first.
  */
-async function pollUntilFresh(): Promise<boolean> {
+async function pollUntilFresh(previousComputedAt: string | null): Promise<boolean> {
   const deadline = Date.now() + REFRESH_POLL_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, REFRESH_POLL_INTERVAL_MS));
 
     const res = await fetch(`/api/share/${encodeURIComponent(props.token!)}`, {
       headers: { Accept: 'application/json' },
+      cache: 'no-store',
     });
 
     if (res.ok) {
       const data: ApiResponse = await res.json();
-      if (data.status === 'ready' && !data.stale) {
+      // Not fresh-vs-stale alone: right after a manual refresh the OLD cache is
+      // usually still within its TTL, so it must also differ from what's shown.
+      if (data.status === 'ready' && !data.stale && data.computed_at !== previousComputedAt) {
         await applyReadyResponse(data);
         return true;
       }
@@ -716,6 +725,7 @@ async function forceRefresh(): Promise<void> {
 
   refreshing.value = true;
   refreshMessage.value = '';
+  const previousComputedAt = appliedComputedAt.value;
 
   try {
     // validateStatus: true — 429 (still within the cache window) and 422
@@ -732,7 +742,7 @@ async function forceRefresh(): Promise<void> {
       return;
     }
 
-    if (await pollUntilFresh()) return;
+    if (await pollUntilFresh(previousComputedAt)) return;
 
     refreshMessage.value = 'This is taking longer than expected — check back in a bit.';
   } catch (error) {
