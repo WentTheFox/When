@@ -23,8 +23,11 @@ describe('sourceLook', () => {
 describe('brandIcons', () => {
   it('offers the brands with drawable paths, searchable by their old or other names', () => {
     const keys = brandIconOptions.map((o) => o.key);
-    ['brand:discord', 'brand:github', 'brand:telegram', 'brand:vrchat', 'brand:twitch', 'brand:x', 'brand:deviantart'].forEach((k) => expect(keys).toContain(k));
-    expect(brandIconOptions.find((o) => o.key === 'brand:x')?.keywords).toContain('twitter');
+    ['brand:discord', 'brand:github', 'brand:telegram', 'brand:vrchat', 'brand:twitch', 'brand:twitter', 'brand:deviantart'].forEach((k) => expect(keys).toContain(k));
+    expect(brandIconOptions.find((o) => o.key === 'brand:twitter')?.label).toBe('Twitter');
+    // The briefly offered X key still draws, but is no longer offered.
+    expect(keys).not.toContain('brand:x');
+    expect(brandIconPath('brand:x')).toMatch(/^[Mm]/);
     brandIconOptions.forEach((o) => expect(brandIconPath(o.key)).toMatch(/^[Mm]/));
     expect(brandIconPath('brand:nope')).toBeNull();
     expect(brandIconPath('flag:de')).toBeNull();
