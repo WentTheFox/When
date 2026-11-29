@@ -194,7 +194,7 @@ const badges = computed(() => {
     if (!icon || !at) return [];
 
     const s = worldToScreen(view, at);
-    const r = radiusOf(node);
+    const r = drawRadiusOf(node);
     if (s.x < -r || s.y < -r || s.x > size.width + r || s.y > size.height + r) return [];
 
     return [{ id: node.id, icon, color_key: colorKeyOf(node), x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id), alpha: alphaOf(node.id) }];
@@ -216,7 +216,7 @@ const ruleBadges = computed(() => {
     if (!icons || !at) return [];
 
     const s = worldToScreen(view, at);
-    const r = radiusOf(node);
+    const r = drawRadiusOf(node);
     if (s.x < -r * 2 || s.y < -r * 2 || s.x > size.width + r * 2 || s.y > size.height + r * 2) return [];
 
     const diameter = r * 1.05;
@@ -316,6 +316,14 @@ function radiusOf(node: GraphNode): number {
   return Math.max(3, base * Math.pow(view.scale, 0.75) * boost);
 }
 
+/** What a node is actually drawn at: a hub holding folded-in leaves swells to its bubble size as they fold in, instead of getting a translucent circle round it. */
+function drawRadiusOf(node: GraphNode): number {
+  const base = radiusOf(node);
+  const held = clusters.value.leavesOf.get(node.id)?.length ?? 0;
+  if (!held) return base;
+  return base + collapseAmount(view.scale) * (bubbleRadius(base, held, view.scale) - base);
+}
+
 function scheduleDraw(): void {
   if (drawQueued) return;
   drawQueued = true;
@@ -377,7 +385,7 @@ function draw(): void {
     ctx.globalAlpha = visible;
     const angle = Math.atan2(b.y - a.y, b.x - a.x);
     const len = Math.max(7, Math.min(14, 7 * Math.pow(view.scale, 0.5)));
-    const gap = radiusOf(target) + (trail.value.includes(target.id) ? 4 : 2);
+    const gap = drawRadiusOf(target) + (trail.value.includes(target.id) ? 4 : 2);
     const tipX = b.x - Math.cos(angle) * gap; const tipY = b.y - Math.sin(angle) * gap;
     ctx.beginPath();
     ctx.moveTo(tipX, tipY);
@@ -396,19 +404,8 @@ function draw(): void {
       const hub = targetOf.get(hubId);
       const p = screen(hubId);
       if (!hub || !p) return;
-      const r = bubbleRadius(radiusOf(hub), leaves.length, view.scale);
+      const r = drawRadiusOf(hub);
       if (!inView(p, r + 20)) return;
-
-      ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = colorOf(hub);
-      ctx.globalAlpha *= 0.28;
-      ctx.fill();
-      ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1) * 0.9;
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = colorOf(hub);
-      ctx.stroke();
 
       // The count shows at every zoom a bubble does, however small the bubble is.
       ctx.globalAlpha = folded * (dimmed(hubId) ? 0.2 : 1);
@@ -434,7 +431,7 @@ function draw(): void {
   active.value.nodes.forEach((node) => {
     const p = screen(node.id);
     if (!p) return;
-    const r = radiusOf(node);
+    const r = drawRadiusOf(node);
     if (!inView(p, r + 40)) return;
     const shown = leafVisibility(node.id);
     if (shown < 0.02) return;
@@ -655,9 +652,8 @@ function hitTest(p: Point): GraphNode | null {
     const at = posOf(nodes[i].id);
     if (!at) continue;
     const s = worldToScreen(view, at);
-    // A hub whose leaves are folded in is as big as its bubble.
-    const held = clusters.value.leavesOf.get(nodes[i].id)?.length ?? 0;
-    const r = (held && collapseAmount(view.scale) > 0.5 ? bubbleRadius(radiusOf(nodes[i]), held, view.scale) : radiusOf(nodes[i])) + 3;
+    // A hub whose leaves are folded in is drawn bigger, and is hit at that size.
+    const r = drawRadiusOf(nodes[i]) + 3;
     if ((s.x - p.x) ** 2 + (s.y - p.y) ** 2 <= r * r) return nodes[i];
   }
   return null;
