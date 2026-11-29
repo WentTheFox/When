@@ -56,6 +56,8 @@ import {
   type PageTabName,
 } from '../../dashboard/connectionsHash';
 import { DATA_READY } from '../../dashboard/dataReady';
+import ConnectionsMap from '../../dashboard/graph/ConnectionsMap.vue';
+import type { LinkedProfiles } from '../../dashboard/connectionIdentity';
 import { vWhenVisible } from '../../dashboard/whenVisible';
 import LockedOverlay from '../../dashboard/LockedOverlay.vue';
 import { alphabetical, type LabelOf, placeAlphabetically, sameOrder } from '../../dashboard/listOrder';
@@ -319,6 +321,36 @@ function initialIdFor(tab: PageTabName, list: { id: string }[]): string | null {
 const pageTab = ref<string>(PAGE_TABS[initialHash.tab]);
 const selectedConnectionId = ref<string | null>(initialIdFor('connections', props.connections));
 const selectedSourceId = ref<string | null>(initialIdFor('sources', props.sources));
+/** The map has no record open in the URL (its focus is kept in the tab itself). */
+const selectedMapId = ref<string | null>(null);
+
+// ---- the Map tab ----
+
+/** What the map needs of this page's own decrypted state, so it decrypts nothing itself. */
+const mapSources = computed(() => sourceItems.value.map((s) => ({ id: s.id, category_id: s.category_id, icon: s.icon ?? null })));
+const mapCategories = computed(() => categoryItems.value.map((c) => ({ id: c.id, icon: c.icon ?? null })));
+const mapNames = computed<Record<string, string>>(() => {
+  const names: Record<string, string> = { ...decryptedNames.value };
+  for (const source of sourceItems.value) if (source.label !== undefined) names[source.id] = source.label;
+
+  return names;
+});
+const mapProfiles = computed<Record<string, LinkedProfiles>>(() =>
+  Object.fromEntries(connections.value.map((c) => [c.id, {
+    discord: discord.value.profiles[c.id],
+    vrchat: vrchat.value.profiles[c.id],
+    telegram: telegram.value.profiles[c.id],
+  }])),
+);
+/** Changes when anything the graph is built from does (connections, their values and sources), so the map reloads it. */
+const mapVersion = computed(() =>
+  connections.value.map((c) => `${c.id}:${c.source_ids.join(',')}:${c.attribute_values.map((v) => v.value_ciphertext ?? '').join('|')}`).join(';') + `#${sourceItems.value.map((s) => s.id).join(',')}`,
+);
+
+function openFromMap(id: string, isSource: boolean): void {
+  if (isSource) openSourceTab(id);
+  else openConnectionTab(id);
+}
 
 /** Opens a connection on the Connections tab (from a source's introducers). */
 function openConnectionTab(id: string): void {
@@ -626,7 +658,7 @@ function activeTabName(): PageTabName {
 
 /** The selection ref belonging to each tab. */
 function selectionFor(tab: PageTabName) {
-  return { connections: selectedConnectionId, sources: selectedSourceId, categories: selectedCategoryId, attributes: selectedDefinitionId }[tab];
+  return { connections: selectedConnectionId, sources: selectedSourceId, categories: selectedCategoryId, attributes: selectedDefinitionId, map: selectedMapId }[tab];
 }
 
 function writeHash(): void {
@@ -650,7 +682,7 @@ function applyHash(): void {
 
   if (!state.id) return;
 
-  const lists = { connections: connections.value, sources: sourceItems.value, categories: categoryItems.value, attributes: definitionItems.value };
+  const lists = { connections: connections.value, sources: sourceItems.value, categories: categoryItems.value, attributes: definitionItems.value, map: [] };
   selectionFor(state.tab).value = known(lists[state.tab], state.id);
 }
 
@@ -2280,6 +2312,21 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           @copy-to-identifier="copyToIdentifier"
           @create-identifier-and-copy="createIdentifierAndCopy"
           @sweep-orphans="sweepOrphans"
+        />
+      </BTab>
+
+      <!-- Mounted on first view (lazy) and kept: it reuses the names, icons and other names this page has decrypted. -->
+      <BTab :id="PAGE_TABS.map" lazy title="Map">
+        <ConnectionsMap
+          :connections="connections"
+          :sources="mapSources"
+          :categories="mapCategories"
+          :profiles="mapProfiles"
+          :names="mapNames"
+          :alternatives="alternativeNames"
+          :shown="pageTab === PAGE_TABS.map"
+          :version="mapVersion"
+          @open="openFromMap"
         />
       </BTab>
     </BTabs>

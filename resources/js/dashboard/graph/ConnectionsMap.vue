@@ -3,21 +3,19 @@
  * The explorable connections map: the dashboard graph's data and layout, plus pan/zoom, hover tooltips,
  * names and profile pictures at higher zoom, and click-to-focus (a connection or a source, and only what it links to).
  *
- * §0.1: the server hands over only ids, color keys and ciphertext. Names are decrypted here once the vault is
- * unlocked and relationship edges are rebuilt from the decrypted bound fields; profile pictures are the
+ * It lives in a tab of the Connections page and is handed what that page has already decrypted (names, icons, other
+ * names), so opening it decrypts nothing twice. §0.1: the server hands over only ids, color keys and ciphertext;
+ * the relationship and introducer edges are rebuilt here from the decrypted bound fields. Profile pictures are the
  * server-readable §0.2 URLs of the connection's preferred linked account.
  */
-import { Link } from '@inertiajs/vue3';
 import axios from 'axios';
-import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MinusIcon, PlusIcon, ScanIcon, XIcon } from '@lucide/vue';
 import AppIcon from '../../Components/AppIcon.vue';
 import SourceBadge from '../../Components/SourceBadge.vue';
-import { decryptString } from '../../crypto';
 import { useResolvedTheme } from '../../composables/useTheme';
 import { swatchByKey } from '../../free/color-palette';
-import { matchConnection, parseAlternativeNames } from '../alternativeNames';
-import { buildConnectionsHash, buildConnectionsSearch } from '../connectionsHash';
+import { matchConnection } from '../alternativeNames';
 import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
@@ -28,19 +26,27 @@ import { buildIntroducerEdges, buildRelationshipEdges } from './relationshipEdge
 import type { GraphEdge, GraphNode, GraphResponse, Point } from './types';
 import { fitTo, screenToWorld, worldToScreen, zoomAt, type View } from './viewport';
 
-interface MapConnection { id: string; name_ciphertext: string; preferred_identity: string | null }
-interface MapSource { id: string; category_id: string | null; name_ciphertext: string; icon_ciphertext: string | null }
-interface MapAlternativeNames { connection_id: string; value_ciphertext: string | null; identifier_list_value: string[] | null }
-interface MapCategory { id: string; icon_ciphertext: string | null }
+interface MapConnection { id: string; preferred_identity?: string | null }
+/** `icon`: the source's own decrypted icon key (palette icon, `flag:xx` or `brand:xx`), null to use its category's. */
+interface MapSource { id: string; category_id: string | null; icon?: string | null }
+interface MapCategory { id: string; icon?: string | null }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   connections: MapConnection[];
   sources: MapSource[];
   categories: MapCategory[];
   profiles: Record<string, LinkedProfiles>;
-  /** The values of the field other names are kept in (Settings), if one is chosen. */
-  alternativeNames?: MapAlternativeNames[];
-}>();
+  /** Decrypted names of connections and sources, by id (empty until the vault is unlocked and the page has decrypted them). */
+  names: Record<string, string>;
+  /** Decrypted other names by connection id, matched by the search in the background (never shown as labels). */
+  alternatives: Record<string, string[]>;
+  /** The tab is showing: the map re-measures, and reloads its graph if the page's data changed while it was hidden. */
+  shown?: boolean;
+  /** Changes whenever the page's connections, sources or their links do; the graph is fetched again when it differs from the loaded one. */
+  version?: string;
+}>(), { shown: true, version: '' });
+
+const emit = defineEmits<{ open: [id: string, isSource: boolean] }>();
 
 /** Scales (world units to pixels) from which names, then pictures, are drawn. */
 const LABEL_SCALE = 1.5;
@@ -58,9 +64,6 @@ const { getRecordKey, vaultUnlocked } = useVault();
 const data = shallowRef<GraphResponse | null>(null);
 const serverEdges = shallowRef<GraphEdge[]>([]);
 const relationshipEdges = shallowRef<GraphEdge[]>([]);
-const names = ref<Record<string, string>>({});
-/** Decrypted icon keys of sources and categories (palette icon, `flag:xx` or `brand:xx`). */
-const icons = ref<Record<string, string>>({});
 /** Bumped on every draw so the HTML icon badges laid over the canvas follow the view. */
 const frame = ref(0);
 /** The nodes clicked through so far, oldest first; the last is the focus. The map shows all of their direct links. */
@@ -104,14 +107,12 @@ const degree = computed(() => {
 });
 
 function nameOf(id: string): string {
-  return names.value[id] ?? '';
+  return props.names[id] ?? '';
 }
 
 // ---- search ----------------------------------------------------------------------------------------------
 
 const search = ref('');
-/** Decrypted other names by connection id, matched by the search in the background (never shown as labels). */
-const alternatives = ref<Record<string, string[]>>({});
 const query = computed(() => search.value.trim().toLowerCase());
 
 /** Ids of the nodes on screen that match the search by name or, for connections, by another name. */
@@ -119,7 +120,7 @@ const matches = computed<Set<string>>(() => {
   const found = new Set<string>();
   if (!query.value) return found;
   active.value.nodes.forEach((n) => {
-    if (matchConnection(nameOf(n.id), n.type === 'connection' ? (alternatives.value[n.id] ?? []) : [], query.value).matches) found.add(n.id);
+    if (matchConnection(nameOf(n.id), n.type === 'connection' ? (props.alternatives[n.id] ?? []) : [], query.value).matches) found.add(n.id);
   });
   return found;
 });
@@ -136,8 +137,9 @@ function pictureOf(id: string): string | null {
 /** A source's own icon, else its category's. */
 function iconOf(id: string): string | null {
   const source = props.sources.find((s) => s.id === id);
+  const category = source?.category_id ? props.categories.find((c) => c.id === source.category_id) : undefined;
 
-  return icons.value[id] ?? (source?.category_id ? icons.value[source.category_id] : undefined) ?? null;
+  return source?.icon ?? category?.icon ?? null;
 }
 
 /**
@@ -520,47 +522,10 @@ function onKey(e: KeyboardEvent): void {
 
 // ---- data ------------------------------------------------------------------------------------------------
 
-async function decryptNames(): Promise<void> {
-  const next: Record<string, string> = {};
-  for (const record of [...props.connections, ...props.sources]) {
-    try {
-      next[record.id] = await decryptString(await getRecordKey(record.id), record.name_ciphertext);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-  const nextIcons: Record<string, string> = {};
-  for (const record of [...props.sources, ...props.categories]) {
-    if (!record.icon_ciphertext) continue;
-    try {
-      nextIcons[record.id] = await decryptString(await getRecordKey(record.id), record.icon_ciphertext);
-    } catch (error) {
-      console.error(error);
-    }
-  }
-  if (!vaultUnlocked.value) return;
-  names.value = next;
-  icons.value = nextIcons;
-  await decryptAlternatives();
-}
+/** The loaded graph's `version` (see the prop); a different one means the page's data changed and it is fetched again. */
+let loadedVersion: string | null = null;
 
-async function decryptAlternatives(): Promise<void> {
-  const next: Record<string, string[]> = {};
-  for (const value of props.alternativeNames ?? []) {
-    if (value.identifier_list_value) {
-      next[value.connection_id] = parseAlternativeNames(value.identifier_list_value);
-    } else if (value.value_ciphertext) {
-      try {
-        next[value.connection_id] = parseAlternativeNames(await decryptString(await getRecordKey(value.connection_id), value.value_ciphertext));
-      } catch (error) {
-        console.error(error);
-      }
-    }
-  }
-  if (vaultUnlocked.value) alternatives.value = next;
-}
-
-async function onUnlocked(): Promise<void> {
+async function buildEdges(): Promise<void> {
   // Also called once the graph has loaded, which can be before the vault is unlocked: nothing can be decrypted then.
   if (!data.value || !vaultUnlocked.value) return;
   const edges = [
@@ -569,33 +534,45 @@ async function onUnlocked(): Promise<void> {
   ];
   if (!vaultUnlocked.value) return;
   relationshipEdges.value = edges;
-  await decryptNames();
+}
+
+async function load(): Promise<void> {
+  const version = props.version;
+  try {
+    const { data: response } = await axios.get<GraphResponse>('/dashboard/connections/graph');
+    const first = data.value === null;
+    data.value = response;
+    serverEdges.value = response.edges;
+    loadedVersion = version;
+    loaded.value = true;
+    loadFailed.value = false;
+    // A reload keeps the view and the focus the owner had; only the first load fits everything.
+    if (first) fitView(false);
+    void buildEdges();
+  } catch (error) {
+    console.error(error);
+    loadFailed.value = true;
+  }
 }
 
 onVaultLockChange({
   unlocked: vaultUnlocked,
-  run: () => void onUnlocked(),
-  cleanup: () => { names.value = {}; icons.value = {}; alternatives.value = {}; search.value = ''; relationshipEdges.value = []; clearFocus(); },
+  run: () => void buildEdges(),
+  cleanup: () => { search.value = ''; relationshipEdges.value = []; clearFocus(); },
 });
 
-/**
- * The focus lives in the URL hash (`#focus=<id>`, written with replaceState so Inertia's history state is kept
- * and no entries pile up). Leaving for another page and coming back with the browser's back button reopens it.
- */
-watch(trail, (ids) => {
-  const hash = ids.length ? `#focus=${ids.join(',')}` : '';
-  if (window.location.hash !== hash) window.history.replaceState(window.history.state, '', `${window.location.pathname}${window.location.search}${hash}`);
+// Back on the tab: its size may have changed while it was hidden, and so may the data behind it.
+watch(() => props.shown, async (shown) => {
+  if (!shown) return;
+  await nextTick();
+  measure();
+  if (loadedVersion !== null && props.version !== loadedVersion) void load();
 });
-
-function restoreFocusFromUrl(): void {
-  const ids = (new URLSearchParams(window.location.hash.slice(1)).get('focus') ?? '').split(',').filter((id) => nodeById.value.has(id));
-  ids.forEach((id) => focusOn(id, false));
-}
 
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([names, resolvedTheme, hover, matches], () => scheduleDraw());
+watch([() => props.names, resolvedTheme, hover, matches], () => scheduleDraw());
 
 let resizeObserver: ResizeObserver | null = null;
 
@@ -611,18 +588,7 @@ onMounted(async () => {
   resizeObserver = new ResizeObserver(measure);
   if (container.value) resizeObserver.observe(container.value);
 
-  try {
-    const { data: response } = await axios.get<GraphResponse>('/dashboard/connections/graph');
-    data.value = response;
-    serverEdges.value = response.edges;
-    loaded.value = true;
-    fitView(false);
-    restoreFocusFromUrl();
-    void onUnlocked();
-  } catch (error) {
-    console.error(error);
-    loadFailed.value = true;
-  }
+  await load();
 });
 
 onUnmounted(() => {
@@ -631,13 +597,6 @@ onUnmounted(() => {
 });
 
 const focusIsSource = computed(() => !!focusId.value && nodeById.value.get(focusId.value)?.type === 'source');
-/** The focused record on the Connections page: a source opens on its Sources tab. */
-const connectionLink = computed(() => {
-  if (!focusId.value) return '#';
-  const state = { tab: focusIsSource.value ? ('sources' as const) : ('connections' as const), id: focusId.value };
-
-  return `/dashboard/connections${buildConnectionsSearch(state, '')}${buildConnectionsHash(state)}`;
-});
 const trailName = (id: string) => nameOf(id) || (nodeById.value.get(id)?.type === 'source' ? 'Source' : 'Connection');
 const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e) => e.from === focusId.value || e.to === focusId.value).length : 0));
 </script>
@@ -684,10 +643,12 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
           <div class="fw-semibold text-truncate">{{ focusName || (focusIsSource ? 'Source (vault locked)' : 'Connection (vault locked)') }}</div>
           <div class="small text-muted">{{ focusDegree }} direct {{ focusDegree === 1 ? 'link' : 'links' }}</div>
         </div>
-        <Link class="btn btn-sm btn-outline-secondary" :href="connectionLink">Open</Link>
-        <button type="button" class="btn btn-sm btn-outline-secondary" @click="clearFocus">
-          <AppIcon :icon="XIcon" /> Clear focus
-        </button>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary" @click="focusId && emit('open', focusId, focusIsSource)">Open</button>
+          <button type="button" class="btn btn-sm btn-outline-secondary" @click="clearFocus">
+            <AppIcon :icon="XIcon" /> Clear focus
+          </button>
+        </div>
       </div>
     </div>
 

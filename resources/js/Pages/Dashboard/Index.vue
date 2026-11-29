@@ -108,7 +108,7 @@ function languageName(code: string): string {
         <div class="d-flex justify-content-between align-items-center mb-3">
           <h2 class="h5 mb-0">Connections</h2>
           <div class="d-flex gap-2">
-            <Link v-if="connectionCount > 0" href="/dashboard/map" class="btn btn-sm btn-outline-secondary">Open map</Link>
+            <Link v-if="connectionCount > 0" href="/dashboard/connections?tab=map" class="btn btn-sm btn-outline-secondary">Open map</Link>
             <Link href="/dashboard/connections" class="btn btn-sm btn-outline-secondary">Manage</Link>
           </div>
         </div>

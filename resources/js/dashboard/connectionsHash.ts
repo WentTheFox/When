@@ -19,6 +19,7 @@ export const PAGE_TABS = {
   sources: 'connections-tab-sources',
   categories: 'connections-tab-categories',
   attributes: 'connections-tab-attributes',
+  map: 'connections-tab-map',
 } as const;
 
 export type PageTabName = keyof typeof PAGE_TABS;

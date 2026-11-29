@@ -44,12 +44,12 @@ function render(hash: string, search = ''): Promise<string> {
 describe('Connections page', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('is one card with four tabs, showing the connections tab by default', async () => {
+  it('is one card with five tabs, showing the connections tab by default', async () => {
     const html = await render('');
-    for (const title of ['Connections', 'Sources', 'Categories', 'Custom attributes']) {
+    for (const title of ['Connections', 'Sources', 'Categories', 'Custom attributes', 'Map']) {
       expect(html).toContain(title);
     }
-    expect(html.match(/role="tab"/g)).toHaveLength(4);
+    expect(html.match(/role="tab"/g)).toHaveLength(5);
     expect(html).toMatch(/nav-link active[^>]*aria-controls="connections-tab-connections"/);
   });
 

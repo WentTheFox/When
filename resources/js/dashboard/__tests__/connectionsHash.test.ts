@@ -16,6 +16,7 @@ describe('parseConnectionsHash', () => {
 
   it('opens a tab without a record', () => {
     expect(parseConnectionsHash('#tab=attributes')).toEqual({ tab: 'attributes' });
+    expect(parseConnectionsHash('', '?tab=map')).toEqual({ tab: 'map' });
   });
 
   it('still understands the older #connection-<id> links', () => {
@@ -54,7 +55,7 @@ describe('buildConnectionsHash / buildConnectionsSearch', () => {
   });
 
   it('round-trips every tab, with and without a record', () => {
-    for (const tab of ['connections', 'sources', 'categories', 'attributes'] as const) {
+    for (const tab of ['connections', 'sources', 'categories', 'attributes', 'map'] as const) {
       for (const state of [{ tab }, { tab, id: A }]) {
         expect(parseConnectionsHash(buildConnectionsHash(state), buildConnectionsSearch(state))).toEqual(state);
       }
