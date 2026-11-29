@@ -125,8 +125,8 @@ const matches = computed<Set<string>>(() => {
   });
   return found;
 });
-/** Archived connections stay on the map, faded, so they don't compete with the live ones. */
-const ARCHIVED_ALPHA = 0.4;
+/** Archived connections stay on the map, dimmed by tinting them towards the background rather than by transparency, so lines and arrows behind them don't show through. */
+const ARCHIVED_TINT = 0.6;
 const isArchived = (node: { id: string; type: string }) => node.type === 'connection' && !!connectionById.value.get(node.id)?.archived;
 const dimmed = (id: string) => !!query.value && !matches.value.has(id);
 function clearSearch(): void { search.value = ''; }
@@ -310,7 +310,8 @@ function draw(): void {
     const r = radiusOf(node);
     if (!inView(p, r + 40)) return;
 
-    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * (isArchived(node) ? ARCHIVED_ALPHA : 1) * alphaOf(node.id);
+    ctx.globalAlpha = (dimmed(node.id) ? 0.2 : 1) * alphaOf(node.id);
+    const archived = isArchived(node);
     const picture = showPictures && node.type === 'connection' ? pictureOf(node.id) : null;
     const img = picture ? imageFor(picture) : null;
 
@@ -340,6 +341,16 @@ function draw(): void {
       ctx.textBaseline = 'top';
     }
 
+    if (archived && !hasBadge) {
+      const alpha = ctx.globalAlpha;
+      ctx.globalAlpha = alpha * ARCHIVED_TINT;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = ring;
+      ctx.fill();
+      ctx.globalAlpha = alpha;
+    }
+
     if (!hasBadge) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -361,7 +372,7 @@ function draw(): void {
       ctx.lineWidth = 3;
       ctx.strokeStyle = dark ? 'rgba(30,30,29,0.9)' : 'rgba(252,252,251,0.9)';
       ctx.strokeText(label, p.x, p.y + r + 4);
-      ctx.fillStyle = dark ? '#ecebe8' : '#2b2a28';
+      ctx.fillStyle = archived ? (dark ? '#8d8c88' : '#8a8884') : (dark ? '#ecebe8' : '#2b2a28');
       ctx.fillText(label, p.x, p.y + r + 4);
     }
     ctx.globalAlpha = 1;

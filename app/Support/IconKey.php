@@ -169,6 +169,9 @@ enum IconKey: string
     case Pony = 'pony';
     case Dragon = 'dragon';
     case Shark = 'shark';
+    case Otter = 'otter';
+    case Marten = 'marten';
+    case Ferret = 'ferret';
 
     // Food & drink.
     case PizzaSlice = 'pizza-slice';
@@ -429,7 +432,7 @@ enum IconKey: string
             self::Users, self::Handshake, self::PeopleGroup, self::Baby, self::Child, self::Crown, self::Ring, self::Signature, self::IdCard, self::VenetianMask => 'People & social',
             self::Tree, self::Sun, self::Mountain, self::Leaf, self::Seedling, self::Compass, self::UmbrellaBeach, self::PersonHiking, self::Fire => 'Nature & outdoors',
             self::Cloud, self::CloudRain, self::Snowflake, self::Bolt, self::Umbrella, self::Droplet => 'Weather',
-            self::Paw, self::Cat, self::Dog, self::Fish, self::Fox, self::Wolf, self::Bear, self::Raccoon, self::Deer, self::Tiger, self::Lion, self::Rabbit, self::Bird, self::Squirrel, self::Rat, self::Turtle, self::Panda, self::Snail, self::Bug, self::Horse, self::Pony, self::Dragon, self::Shark => 'Animals',
+            self::Paw, self::Cat, self::Dog, self::Fish, self::Fox, self::Wolf, self::Bear, self::Raccoon, self::Deer, self::Tiger, self::Lion, self::Rabbit, self::Bird, self::Squirrel, self::Rat, self::Turtle, self::Panda, self::Snail, self::Bug, self::Horse, self::Pony, self::Dragon, self::Shark, self::Otter, self::Marten, self::Ferret => 'Animals',
             self::Coffee, self::Utensils, self::PizzaSlice, self::MugSaucer, self::IceCream, self::CakeCandles, self::CakeSlice, self::Candy, self::Wine => 'Food & drink',
             self::Dumbbell, self::Futbol, self::Basketball, self::Bicycle, self::PersonRunning, self::PersonSwimming, self::Volleyball => 'Sports & fitness',
             self::Plane, self::Car, self::Train, self::Ship, self::Rocket, self::PaperPlane, self::Map, self::Globe, self::Anchor,
@@ -513,6 +516,9 @@ enum IconKey: string
             self::Bug => ['insect', 'beetle'],
             self::Horse => ['equine', 'stallion', 'mare', 'fursona', 'furry'],
             self::Pony => ['foal', 'equine', 'mlp', 'brony', 'fursona', 'furry'],
+            self::Otter => ['mustelid', 'river', 'sea otter', 'fursona', 'furry'],
+            self::Marten => ['mustelid', 'pine marten', 'stone marten', 'sable', 'fursona', 'furry'],
+            self::Ferret => ['mustelid', 'polecat', 'weasel', 'noodle', 'fursona', 'furry'],
             self::Shark => ['fish', 'sea', 'ocean', 'jaws', 'fursona', 'furry'],
             self::Dragon => ['wyvern', 'drake', 'scalie', 'fantasy', 'fursona', 'furry'],
 

@@ -361,6 +361,37 @@ const shark = createLucideIcon('shark', [
   ['path', { d: 'M8 15.2l.6 2M10 15l.6 2.2' }],
 ]);
 
+/** Lucide has no otter: a round face with tiny round ears, a broad muzzle and whiskers. */
+const otter = createLucideIcon('otter', [
+  ['path', { d: 'M12 20.5c-4.5 0-8-3-8-7.5S7.5 5.5 12 5.5s8 3 8 7.5-3.5 7.5-8 7.5z' }],
+  ['circle', { cx: '6.5', cy: '6.2', r: '1.5' }],
+  ['circle', { cx: '17.5', cy: '6.2', r: '1.5' }],
+  ['path', { d: 'M12 18.5c-2.2 0-4-1-4-2.6 0-1.2 1.6-2.2 4-2.2s4 1 4 2.2c0 1.6-1.8 2.6-4 2.6z' }],
+  ['path', { d: 'M10.8 14.7h2.4' }],
+  ['path', { d: 'M8.5 10.5h.01' }],
+  ['path', { d: 'M15.5 10.5h.01' }],
+  ['path', { d: 'M1.5 14.5l3 1M1.5 17.5l3-1M22.5 14.5l-3 1M22.5 17.5l-3-1' }],
+]);
+
+/** Lucide has no marten: a pointed face with large rounded ears and the pale throat bib. */
+const marten = createLucideIcon('marten', [
+  ['path', { d: 'M6 8.5c0-2.7 2.5-4 6-4s6 1.3 6 4c0 4-2.5 8.5-6 12-3.5-3.5-6-8-6-12z' }],
+  ['path', { d: 'M6.3 7.5C4.8 5.6 5.4 3.4 7.4 3.4S10 4.8 10 5.3' }],
+  ['path', { d: 'M17.7 7.5c1.5-1.9.9-4.1-1.1-4.1S14 4.8 14 5.3' }],
+  ['path', { d: 'M9.5 10h.01' }],
+  ['path', { d: 'M14.5 10h.01' }],
+  ['path', { d: 'M11.2 16.2h1.6' }],
+  ['path', { d: 'M9.8 17.5 12 20.2l2.2-2.7' }],
+]);
+
+/** Lucide has no ferret: a slim face with small ears and a bandit mask. */
+const ferret = createLucideIcon('ferret', [
+  ['path', { d: 'M6.5 6.5C6 5 7.5 3.8 9 4.8L10.5 6h3L15 4.8c1.5-1 3 .2 2.5 1.7.5 6 .5 10-5.5 14.5C6 16.5 6 12.5 6.5 6.5z' }],
+  ['path', { d: 'M7.5 11c2-1.2 3.5-.8 4 .5-.8 1.5-3.5 1.5-4-.5z' }],
+  ['path', { d: 'M16.5 11c-2-1.2-3.5-.8-4 .5.8 1.5 3.5 1.5 4-.5z' }],
+  ['path', { d: 'M11.2 16.8h1.6' }],
+]);
+
 /** Lucide has no checkered flag: a pole, a four-by-two board and its filled squares. */
 const flagCheckered = createLucideIcon('flag-checkered', [
   ['path', { d: 'M4 22V2' }],
@@ -483,6 +514,9 @@ const ICON_KEY_TO_LUCIDE: Record<string, PaletteIcon> = {
   pony,
   dragon,
   shark,
+  otter,
+  marten,
+  ferret,
   'pizza-slice': Pizza,
   'mug-saucer': CupSoda,
   'ice-cream': IceCream,
