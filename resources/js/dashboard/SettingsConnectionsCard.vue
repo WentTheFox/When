@@ -29,6 +29,8 @@ const props = defineProps<{
   /** Every custom field (any can have icon rules), and the ones whose icons the map draws around a connection. */
   mapIconDefinitions: Definition[];
   selectedMapIconIds: string[];
+  /** The field whose icon rules colour a connection's circle on the map (any field can have rules). */
+  selectedMapColorId: string | null;
   /** Introducer fields, and the primary one (where a source's introducers are kept). */
   primaryIntroducerDefinitions: Definition[];
   selectedPrimaryIntroducerId: string | null;
@@ -62,6 +64,11 @@ const mapIconOptions = computed(() =>
   props.mapIconDefinitions.map((d) => ({ value: d.id, text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type})` })),
 );
 
+const mapColorOptions = computed(() => [
+  { value: '', text: '(none — the default colour)' },
+  ...mapIconOptions.value,
+]);
+
 const options = computed(() => [
   { value: '', text: '(none — search by name only)' },
   ...props.definitions.map((d) => ({
@@ -80,6 +87,7 @@ const form = useForm({
   primary_introducer_definition_id: props.selectedPrimaryIntroducerId ?? '',
   graph_field_ids: [...props.selectedGraphIds],
   map_icon_field_ids: [...props.selectedMapIconIds],
+  map_color_definition_id: props.selectedMapColorId ?? '',
 });
 
 function save(): void {
@@ -88,6 +96,7 @@ function save(): void {
     primary_introducer_definition_id: data.primary_introducer_definition_id || null,
     graph_field_ids: data.graph_field_ids,
     map_icon_field_ids: data.map_icon_field_ids,
+    map_color_definition_id: data.map_color_definition_id || null,
   })).patch('/settings', { preserveScroll: true, onSuccess: () => form.defaults() });
 }
 </script>
@@ -140,6 +149,9 @@ function save(): void {
           <div v-else style="max-width: 28rem;">
             <SearchableSelect v-model="form.map_icon_field_ids" :options="mapIconOptions" multiple placeholder="(none)" aria-label="Map icon fields" />
           </div>
+          <BFormGroup v-if="mapIconDefinitions.length" label="Connection colour field" description="The colour of the first icon rule that applies to a connection, and has a colour, fills its circle on the map. Connections it does not reach keep the default colour." class="mt-3" style="max-width: 28rem;">
+            <BFormSelect v-model="form.map_color_definition_id" :options="mapColorOptions" size="sm" />
+          </BFormGroup>
         </div>
 
         <div id="introduced-by" class="mb-3">

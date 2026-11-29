@@ -52,7 +52,9 @@ const props = withDefaults(defineProps<{
   ready?: boolean;
   /** The icons the chosen fields' rules give each connection, in the order they are drawn around its circle. */
   ruleIcons?: Record<string, { icon: string; color: string | null; label: string | null }[]>;
-}>(), { shown: true, version: '', ready: true, ruleIcons: () => ({}) });
+  /** A palette color key per connection, from the field chosen in Settings; a connection not listed keeps the default colour. */
+  nodeColors?: Record<string, string>;
+}>(), { shown: true, version: '', ready: true, ruleIcons: () => ({}), nodeColors: () => ({}) });
 
 const emit = defineEmits<{ open: [id: string, isSource: boolean] }>();
 
@@ -158,7 +160,7 @@ function iconOf(id: string): string | null {
  * is the fallback for a source the page does not know.
  */
 function colorKeyOf(node: GraphNode): string | null {
-  if (node.type !== 'source') return node.color_key;
+  if (node.type === 'connection') return props.nodeColors[node.id] ?? node.color_key;
 
   const source = props.sources.find((s) => s.id === node.id);
   if (!source) return node.color_key;
@@ -820,7 +822,7 @@ watch(() => props.shown, async (shown) => {
 // New edges change the layout; refit unless the owner has already moved the view.
 // In focus mode the ring changes too, so refit then as well.
 watch(allEdges, () => { if (!userMoved && loaded.value) fitView(false); else scheduleDraw(); });
-watch([() => props.names, () => props.sources, () => props.categories, resolvedTheme, hover, matches, clusters, edgesPending], () => scheduleDraw());
+watch([() => props.names, () => props.sources, () => props.categories, () => props.nodeColors, resolvedTheme, hover, matches, clusters, edgesPending], () => scheduleDraw());
 
 let resizeObserver: ResizeObserver | null = null;
 

@@ -22,6 +22,8 @@ export interface Settings {
   graph_field_ids: string[];
   /** Custom fields whose icon-rule icons are drawn around a connection on the map. */
   map_icon_field_ids: string[];
+  /** The custom field whose icon rules colour a connection's circle on the map; null = the default colour. */
+  map_color_definition_id: string | null;
   dnd_event_pattern: string | null;
   dnd_event_pattern_preview: string | null;
   nap_event_pattern: string | null;

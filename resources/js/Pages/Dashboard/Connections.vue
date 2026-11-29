@@ -95,6 +95,8 @@ const props = defineProps<{
   primaryIntroducerFieldId?: string | null;
   /** The custom fields (Settings) whose icon-rule icons the map draws around a connection's circle. */
   mapIconFieldIds?: string[];
+  /** The custom field (Settings) whose icon rules colour a connection's circle on the map; null = the default colour. */
+  mapColorFieldId?: string | null;
   /** Fields that site features depend on (field id to feature labels); those can't be deleted. */
   fieldFeatures: Record<string, string[]>;
   /** Which field types each feature (by label) can use: a migration that leaves them unbinds the feature. */
@@ -178,6 +180,19 @@ const resolvedTheme = useResolvedTheme();
 // like the list's): a node can be anywhere on the map, and only the chosen fields' values are decrypted.
 const mapIconDefinitions = computed(() => definitionItems.value.filter((d) => (props.mapIconFieldIds ?? []).includes(d.id)));
 const { ruleIcons: mapRuleIconsAll } = useRuleIcons(connections, mapIconDefinitions, vaultUnlocked, getRecordKey, syncStates);
+
+// The colour field is evaluated the same way: a connection's circle takes the colour of the first rule that applies to it and has one.
+const mapColorDefinitions = computed(() => definitionItems.value.filter((d) => d.id === props.mapColorFieldId));
+const { ruleIcons: mapColorIcons } = useRuleIcons(connections, mapColorDefinitions, vaultUnlocked, getRecordKey, syncStates);
+const mapNodeColors = computed<Record<string, string>>(() => {
+  const colors: Record<string, string> = {};
+  for (const [id, icons] of Object.entries(mapColorIcons.value)) {
+    const color = icons.find((icon) => icon.color)?.color;
+    if (color) colors[id] = color;
+  }
+
+  return colors;
+});
 
 /** Whether a rule icon key is a palette icon or a country flag this client can draw. */
 function ruleIconKnown(key: string): boolean {
@@ -2611,6 +2626,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           :shown="pageTab === PAGE_TABS.map"
           :ready="dataReady"
           :rule-icons="mapRuleIcons"
+          :node-colors="mapNodeColors"
           :version="mapVersion"
           @open="openFromMap"
         />

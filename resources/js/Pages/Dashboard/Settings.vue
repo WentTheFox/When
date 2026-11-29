@@ -346,6 +346,7 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
           :selected-graph-ids="settings.graph_field_ids"
           :map-icon-definitions="mapIconFieldDefinitions"
           :selected-map-icon-ids="settings.map_icon_field_ids"
+          :selected-map-color-id="settings.map_color_definition_id"
         />
       </BTab>
 

@@ -118,6 +118,7 @@ class SettingsController extends Controller
                 'highlight_identifier_definition_id' => $user->highlight_identifier_definition_id,
                 'bypass_dnd_definition_id' => $user->bypass_dnd_definition_id,
                 'alternative_names_definition_id' => $user->alternative_names_definition_id,
+                'map_color_definition_id' => $user->map_color_definition_id,
                 'primary_introducer_definition_id' => $user->primary_introducer_definition_id,
                 'graph_field_ids' => $user->graphFields()->pluck('connection_attribute_definitions.id'),
                 'map_icon_field_ids' => $user->mapIconFields()->pluck('connection_attribute_definitions.id'),
@@ -254,7 +255,7 @@ class SettingsController extends Controller
         'free_icon_key', 'busy_icon_key', 'public_icon_key',
         'sleep_icon_key', 'highlight_icon_key', 'now_color_key',
         'highlight_identifier_definition_id', 'bypass_dnd_definition_id',
-        'alternative_names_definition_id', 'primary_introducer_definition_id',
+        'alternative_names_definition_id', 'primary_introducer_definition_id', 'map_color_definition_id',
     ];
 
     public function update(UpdateSettingsRequest $request): RedirectResponse

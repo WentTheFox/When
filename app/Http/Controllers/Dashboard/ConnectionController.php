@@ -82,6 +82,8 @@ class ConnectionController extends Controller
             // The introducer field a source's "introduced to by" connections live in.
             'primaryIntroducerFieldId' => $user->primary_introducer_definition_id,
             // The fields whose icon-rule icons are drawn around a connection on the map (a Settings choice).
+            // The field whose icon rules colour a connection's circle on the map (a Settings choice), or null.
+            'mapColorFieldId' => $user->map_color_definition_id,
             'mapIconFieldIds' => $user->mapIconFields()->pluck('connection_attribute_definitions.id'),
         ]);
     }

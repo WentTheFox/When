@@ -79,6 +79,9 @@ class UpdateSettingsRequest extends FormRequest
             // Must be one of this owner's own identifier_list or multi-line fields; null turns searching by other names off.
             'alternative_names_definition_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_attribute_definitions', 'id')
                 ->where('user_id', Auth::id())->whereIn('type', FieldFeatures::BINDINGS['alternative_names']['types'])->whereNull('deleted_at')],
+            // Must be one of this owner's own custom fields; its icon rules colour a connection's circle on the map. null = default colour.
+            'map_color_definition_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_attribute_definitions', 'id')
+                ->where('user_id', Auth::id())->whereIn('type', FieldFeatures::BINDINGS['map_color']['types'])->whereNull('deleted_at')],
             // Must be one of this owner's own introducer fields; null turns a source's "introduced to by" off.
             'primary_introducer_definition_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_attribute_definitions', 'id')
                 ->where('user_id', Auth::id())->whereIn('type', FieldFeatures::BINDINGS['primary_introducer']['types'])->whereNull('deleted_at')],

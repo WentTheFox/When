@@ -88,6 +88,14 @@ final class FieldFeatures
             'user_column' => 'id',
             'label' => 'Steam user ID',
         ],
+        // The field whose icon rules colour a connection's circle on the map; any type can have icon rules.
+        'map_color' => [
+            'table' => 'users',
+            'column' => 'map_color_definition_id',
+            'types' => ConnectionAttributeDefinition::TYPES,
+            'user_column' => 'id',
+            'label' => 'Map color',
+        ],
         // Several fields may feed the widget, so these are rows of a pivot table, not one column on users.
         'network_graph' => [
             'table' => 'connection_graph_fields',
