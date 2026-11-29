@@ -20,6 +20,8 @@ export interface Settings {
   /** The introducer field a source's "introduced to by" connections are written to; null = the source option is off. */
   primary_introducer_definition_id: string | null;
   graph_field_ids: string[];
+  /** Custom fields whose icon-rule icons are drawn around a connection on the map. */
+  map_icon_field_ids: string[];
   dnd_event_pattern: string | null;
   dnd_event_pattern_preview: string | null;
   nap_event_pattern: string | null;

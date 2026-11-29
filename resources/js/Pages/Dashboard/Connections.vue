@@ -93,6 +93,8 @@ const props = defineProps<{
   /** The relationship field chosen for the network graph: introducers are listed in it automatically. */
   /** The introducer field a source's "introduced to by" connections are kept in; null = that option is off. */
   primaryIntroducerFieldId?: string | null;
+  /** The custom fields (Settings) whose icon-rule icons the map draws around a connection's circle. */
+  mapIconFieldIds?: string[];
   /** Fields that site features depend on (field id to feature labels); those can't be deleted. */
   fieldFeatures: Record<string, string[]>;
   /** Which field types each feature (by label) can use: a migration that leaves them unbinds the feature. */
@@ -172,6 +174,11 @@ const syncStates = computed<Record<string, Record<string, boolean>>>(() => {
 const { ruleIcons, ruleSets, ready: ruleIconsReady, request: requestRuleIcons } = useRuleIcons(connections, definitionItems, vaultUnlocked, getRecordKey, syncStates, { lazy: true });
 const resolvedTheme = useResolvedTheme();
 
+// The map draws the icons of the fields chosen in Settings. Its own instance, for every connection (not lazy by scroll
+// like the list's): a node can be anywhere on the map, and only the chosen fields' values are decrypted.
+const mapIconDefinitions = computed(() => definitionItems.value.filter((d) => (props.mapIconFieldIds ?? []).includes(d.id)));
+const { ruleIcons: mapRuleIconsAll } = useRuleIcons(connections, mapIconDefinitions, vaultUnlocked, getRecordKey, syncStates);
+
 /** Whether a rule icon key is a palette icon or a country flag this client can draw. */
 function ruleIconKnown(key: string): boolean {
   return flagIconCode(key) !== null || brandIconPath(key) !== null || paletteIconFor(key) !== undefined;
@@ -184,6 +191,17 @@ function ruleIconColor(icon: ResolvedIcon, selected: boolean): string | undefine
 
   return swatch ? swatch[resolvedTheme.value] : undefined;
 }
+
+/** What the map needs of each connection's rule icons: only the ones this client can draw, so no slot on the ring is left empty. */
+const mapRuleIcons = computed(() => {
+  const result: Record<string, { icon: string; color: string | null; label: string | null }[]> = {};
+  for (const [id, icons] of Object.entries(mapRuleIconsAll.value)) {
+    const known = icons.filter((i) => ruleIconKnown(i.icon)).map(({ icon, color, label }) => ({ icon, color, label }));
+    if (known.length > 0) result[id] = known;
+  }
+
+  return result;
+});
 
 /** Each source with its look resolved: its own icon/color, else its category's (see sourceLook.ts). */
 const sources = computed(() =>
@@ -2592,6 +2610,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           :alternatives="mapAlternatives"
           :shown="pageTab === PAGE_TABS.map"
           :ready="dataReady"
+          :rule-icons="mapRuleIcons"
           :version="mapVersion"
           @open="openFromMap"
         />

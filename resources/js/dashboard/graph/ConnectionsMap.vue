@@ -12,6 +12,7 @@ import axios from 'axios';
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { MinusIcon, PlusIcon, ScanIcon, XIcon } from '@lucide/vue';
 import AppIcon from '../../Components/AppIcon.vue';
+import RuleIcon from '../../Components/RuleIcon.vue';
 import SourceBadge from '../../Components/SourceBadge.vue';
 import { useResolvedTheme } from '../../composables/useTheme';
 import { swatchByKey } from '../../free/color-palette';
@@ -19,6 +20,7 @@ import { matchConnection } from '../alternativeNames';
 import { identityPicture, type LinkedProfiles } from '../connectionIdentity';
 import { onVaultLockChange } from '../onVaultLockChange';
 import { useVault } from '../useVault';
+import { ringAngles, ringPoint } from './iconRing';
 import { layoutGraph, radialLayout } from './layout';
 import { arrowsFor } from './arrows';
 import { focusSubgraph } from './neighbourhood';
@@ -47,13 +49,14 @@ const props = withDefaults(defineProps<{
   version?: string;
   /** The page has finished decrypting the names, other names and introducers it hands over; until then the map says it is still decrypting. */
   ready?: boolean;
-}>(), { shown: true, version: '', ready: true });
+  /** The icons the chosen fields' rules give each connection, in the order they are drawn around its circle. */
+  ruleIcons?: Record<string, { icon: string; color: string | null; label: string | null }[]>;
+}>(), { shown: true, version: '', ready: true, ruleIcons: () => ({}) });
 
 const emit = defineEmits<{ open: [id: string, isSource: boolean] }>();
 
-/** Scales (world units to pixels) from which names, then pictures, are drawn. */
+/** The scale (world units to pixels) from which names and profile pictures are drawn, together. */
 const LABEL_SCALE = 1.5;
-const AVATAR_SCALE = 3;
 /** Introducer lines and arrowheads: a brighter, solid gray than the ordinary links so they read as a different kind. */
 const INTRODUCER_COLOR = { dark: '#e6e5e1', light: '#a3a19b' };
 
@@ -166,6 +169,45 @@ const badges = computed(() => {
     if (s.x < -r || s.y < -r || s.x > size.width + r || s.y > size.height + r) return [];
 
     return [{ id: node.id, icon, color_key: node.color_key, x: s.x, y: s.y, diameter: r * 2, dim: dimmed(node.id), match: matches.value.has(node.id), alpha: alphaOf(node.id) }];
+  });
+});
+
+/**
+ * The rule icons of the fields chosen in Settings, sitting on the border of each connection's circle: the first at
+ * the lower right, then evenly spaced (see iconRing.ts). HTML laid over the canvas like the source badges, shown from
+ * the zoom at which names and pictures appear, so they are big enough to read.
+ */
+const ruleBadges = computed(() => {
+  void frame.value;
+  if (!loaded.value || view.scale < LABEL_SCALE) return [];
+
+  return active.value.nodes.flatMap((node) => {
+    const icons = node.type === 'connection' ? props.ruleIcons[node.id] : undefined;
+    const at = icons?.length ? posOf(node.id) : null;
+    if (!icons || !at) return [];
+
+    const s = worldToScreen(view, at);
+    const r = radiusOf(node);
+    if (s.x < -r * 2 || s.y < -r * 2 || s.x > size.width + r * 2 || s.y > size.height + r * 2) return [];
+
+    const diameter = r * 1.05;
+    const opacity = dimmed(node.id) ? 0.2 : alphaOf(node.id);
+
+    return ringAngles(icons.length).map((angle, i) => {
+      const p = ringPoint(s.x, s.y, r, angle);
+      const swatch = swatchByKey(icons[i].color ?? undefined);
+
+      return {
+        key: `${node.id}:${i}`,
+        icon: icons[i].icon,
+        label: icons[i].label,
+        x: p.x,
+        y: p.y,
+        diameter,
+        opacity,
+        color: swatch ? swatch[resolvedTheme.value] : undefined,
+      };
+    });
   });
 });
 
@@ -300,7 +342,7 @@ function draw(): void {
   });
 
   const showLabels = view.scale >= LABEL_SCALE;
-  const showPictures = view.scale >= AVATAR_SCALE;
+  const showPictures = showLabels;
   const ring = dark ? '#1e1e1d' : '#fcfcfb';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'top';
@@ -732,6 +774,15 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
       <SourceBadge :icon-key="badge.icon" :color-key="badge.color_key" size="100%" />
     </div>
 
+    <div
+      v-for="badge in ruleBadges"
+      :key="badge.key"
+      class="wtf-map-rule-icon"
+      :style="{ left: `${badge.x}px`, top: `${badge.y}px`, width: `${badge.diameter}px`, height: `${badge.diameter}px`, fontSize: `${badge.diameter * 0.7}px`, opacity: badge.opacity, color: badge.color }"
+    >
+      <RuleIcon :icon-key="badge.icon" />
+    </div>
+
     <div v-if="focusId" class="wtf-map-focus card shadow-sm">
       <div class="card-body py-2 px-3 d-flex align-items-center gap-3">
         <div class="min-w-0">
@@ -801,6 +852,7 @@ const focusDegree = computed(() => (focusId.value ? active.value.edges.filter((e
 .wtf-map-focus { position: absolute; left: 0.75rem; top: 0.75rem; max-width: calc(100% - 5rem); }
 .wtf-map-badge { display: flex; position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--bs-body-bg); }
 .wtf-map-search { position: absolute; right: 3.5rem; top: 0.75rem; width: min(22rem, calc(100% - 20rem)); min-width: 12rem; }
+.wtf-map-rule-icon { display: flex; align-items: center; justify-content: center; position: absolute; transform: translate(-50%, -50%); pointer-events: none; border-radius: 50%; background: var(--bs-body-bg); color: var(--bs-secondary-color); box-shadow: 0 0 0 1px var(--bs-border-color); }
 .wtf-map-badge.is-dim { opacity: 0.2; }
 .wtf-map-badge.is-match { box-shadow: 0 0 0 3px #e08a00; }
 .wtf-map-badge.is-focus, .wtf-map-badge.is-hover { box-shadow: 0 0 0 3px var(--bs-emphasis-color); }

@@ -120,6 +120,7 @@ class SettingsController extends Controller
                 'alternative_names_definition_id' => $user->alternative_names_definition_id,
                 'primary_introducer_definition_id' => $user->primary_introducer_definition_id,
                 'graph_field_ids' => $user->graphFields()->pluck('connection_attribute_definitions.id'),
+                'map_icon_field_ids' => $user->mapIconFields()->pluck('connection_attribute_definitions.id'),
                 'availability' => $user->weeklyAvailability(),
             ],
             'defaults' => [
@@ -189,6 +190,9 @@ class SettingsController extends Controller
                 ->get(['id', 'label_ciphertext', 'type']),
             'graphFieldDefinitions' => $user->connectionAttributeDefinitions()
                 ->whereIn('type', FieldFeatures::BINDINGS['network_graph']['types'])
+                ->get(['id', 'label_ciphertext', 'type']),
+            'mapIconFieldDefinitions' => $user->connectionAttributeDefinitions()
+                ->whereIn('type', FieldFeatures::BINDINGS['map_icons']['types'])
                 ->get(['id', 'label_ciphertext', 'type']),
             'booleanDefinitions' => $user->connectionAttributeDefinitions()->whereIn('type', FieldFeatures::BINDINGS['bypass_dnd']['types'])->get(['id', 'label_ciphertext']),
             'timezones' => \DateTimeZone::listIdentifiers(),
@@ -271,6 +275,10 @@ class SettingsController extends Controller
 
         if (array_key_exists('graph_field_ids', $data)) {
             $user->graphFields()->sync($data['graph_field_ids']);
+        }
+
+        if (array_key_exists('map_icon_field_ids', $data)) {
+            $user->mapIconFields()->sync($data['map_icon_field_ids']);
         }
 
         // Switching the highlight-words or bypass-DND source changes every link's inputs, so cached results are stale.

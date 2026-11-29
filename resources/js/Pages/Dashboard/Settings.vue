@@ -61,6 +61,7 @@ const props = defineProps<{
   primaryIntroducerDefinitions: { id: string; label_ciphertext: string; type: string }[];
   alternativeNamesDefinitions: { id: string; label_ciphertext: string; type: string }[];
   graphFieldDefinitions: { id: string; label_ciphertext: string; type: string }[];
+  mapIconFieldDefinitions: { id: string; label_ciphertext: string; type: string }[];
   vrchatIdDefinitions: { id: string; label_ciphertext: string; type: string }[];
   vrcx: {
     sealed: boolean;
@@ -343,6 +344,8 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
           :selected-primary-introducer-id="settings.primary_introducer_definition_id"
           :graph-definitions="graphFieldDefinitions"
           :selected-graph-ids="settings.graph_field_ids"
+          :map-icon-definitions="mapIconFieldDefinitions"
+          :selected-map-icon-ids="settings.map_icon_field_ids"
         />
       </BTab>
 

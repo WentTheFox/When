@@ -86,6 +86,10 @@ class UpdateSettingsRequest extends FormRequest
             'graph_field_ids' => ['sometimes', 'array', 'max:50'],
             'graph_field_ids.*' => ['uuid', 'distinct', Rule::exists('connection_attribute_definitions', 'id')
                 ->where('user_id', Auth::id())->whereIn('type', FieldFeatures::BINDINGS['network_graph']['types'])->whereNull('deleted_at')],
+            // Which of this owner's own custom fields show their icon-rule icons around a connection on the map.
+            'map_icon_field_ids' => ['sometimes', 'array', 'max:50'],
+            'map_icon_field_ids.*' => ['uuid', 'distinct', Rule::exists('connection_attribute_definitions', 'id')
+                ->where('user_id', Auth::id())->whereIn('type', FieldFeatures::BINDINGS['map_icons']['types'])->whereNull('deleted_at')],
             'accent_color_key' => ['sometimes', 'nullable', Rule::enum(ColorSwatchKey::class)],
             'secondary_color_key' => ['sometimes', 'nullable', Rule::enum(ColorSwatchKey::class)],
             'sleep_color_key' => ['sometimes', 'nullable', Rule::enum(ColorSwatchKey::class)],

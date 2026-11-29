@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\ConnectionAttributeDefinition;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -94,6 +95,15 @@ final class FieldFeatures
             'types' => ['relationship', 'connection', 'source'],
             'user_column' => 'user_id',
             'label' => 'Network graph',
+            'pivot' => true,
+        ],
+        // Any field can have icon rules, so any type can be shown around a connection on the map.
+        'map_icons' => [
+            'table' => 'connection_map_icon_fields',
+            'column' => 'definition_id',
+            'types' => ConnectionAttributeDefinition::TYPES,
+            'user_column' => 'user_id',
+            'label' => 'Map icons',
             'pivot' => true,
         ],
     ];

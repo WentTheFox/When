@@ -202,6 +202,8 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $relationships_migrated_at
  * @property-read Collection<int, ConnectionAttributeDefinition> $graphFields
  * @property-read int|null $graph_fields_count
+ * @property-read Collection<int, ConnectionAttributeDefinition> $mapIconFields
+ * @property-read int|null $map_icon_fields_count
  *
  * @method static Builder<static>|User whereRelationshipsFieldDefinitionId($value)
  * @method static Builder<static>|User whereRelationshipsMigratedAt($value)
@@ -621,6 +623,12 @@ class User extends Authenticatable
     public function graphFields(): BelongsToMany
     {
         return $this->belongsToMany(ConnectionAttributeDefinition::class, 'connection_graph_fields', 'user_id', 'definition_id');
+    }
+
+    /** @return BelongsToMany<ConnectionAttributeDefinition, $this> */
+    public function mapIconFields(): BelongsToMany
+    {
+        return $this->belongsToMany(ConnectionAttributeDefinition::class, 'connection_map_icon_fields', 'user_id', 'definition_id');
     }
 
     /** @return HasMany<Invite, $this> */

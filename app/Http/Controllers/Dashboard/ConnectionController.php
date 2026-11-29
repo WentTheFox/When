@@ -81,6 +81,8 @@ class ConnectionController extends Controller
             // The relationship field (a Settings choice) where a connection lists whoever introduced it, automatically.
             // The introducer field a source's "introduced to by" connections live in.
             'primaryIntroducerFieldId' => $user->primary_introducer_definition_id,
+            // The fields whose icon-rule icons are drawn around a connection on the map (a Settings choice).
+            'mapIconFieldIds' => $user->mapIconFields()->pluck('connection_attribute_definitions.id'),
         ]);
     }
 

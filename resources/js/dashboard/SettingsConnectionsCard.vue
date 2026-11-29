@@ -26,6 +26,9 @@ const props = defineProps<{
   /** Relationship and connection fields the graph could use, and the ones it uses now. */
   graphDefinitions: Definition[];
   selectedGraphIds: string[];
+  /** Every custom field (any can have icon rules), and the ones whose icons the map draws around a connection. */
+  mapIconDefinitions: Definition[];
+  selectedMapIconIds: string[];
   /** Introducer fields, and the primary one (where a source's introducers are kept). */
   primaryIntroducerDefinitions: Definition[];
   selectedPrimaryIntroducerId: string | null;
@@ -37,7 +40,7 @@ const labels = ref<Record<string, string>>({});
 watch(vaultUnlocked, async (unlocked) => {
   if (!unlocked) return;
   // Both lists carry encrypted labels; a field may be in only one of them.
-  for (const definition of [...props.definitions, ...props.graphDefinitions, ...props.primaryIntroducerDefinitions]) {
+  for (const definition of [...props.definitions, ...props.graphDefinitions, ...props.mapIconDefinitions, ...props.primaryIntroducerDefinitions]) {
     if (labels.value[definition.id] !== undefined) continue;
     try {
       labels.value[definition.id] = await decryptString(await getRecordKey(definition.id), definition.label_ciphertext);
@@ -53,6 +56,10 @@ const graphOptions = computed(() =>
     value: d.id,
     text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type === 'relationship' ? 'relationship' : d.type === 'source' ? 'connection source' : 'connection'})`,
   })),
+);
+
+const mapIconOptions = computed(() =>
+  props.mapIconDefinitions.map((d) => ({ value: d.id, text: `${labels.value[d.id] ?? rawPreview(d.label_ciphertext)} (${d.type})` })),
 );
 
 const options = computed(() => [
@@ -72,6 +79,7 @@ const form = useForm({
   alternative_names_definition_id: props.selectedId ?? '',
   primary_introducer_definition_id: props.selectedPrimaryIntroducerId ?? '',
   graph_field_ids: [...props.selectedGraphIds],
+  map_icon_field_ids: [...props.selectedMapIconIds],
 });
 
 function save(): void {
@@ -79,6 +87,7 @@ function save(): void {
     alternative_names_definition_id: data.alternative_names_definition_id || null,
     primary_introducer_definition_id: data.primary_introducer_definition_id || null,
     graph_field_ids: data.graph_field_ids,
+    map_icon_field_ids: data.map_icon_field_ids,
   })).patch('/settings', { preserveScroll: true, onSuccess: () => form.defaults() });
 }
 </script>
@@ -120,6 +129,19 @@ function save(): void {
           </template>
         </div>
 
+        <div id="map-icons" class="mb-3">
+          <h3 class="h6">Map icons</h3>
+          <p class="small text-muted">
+            Choose which fields show their icons around a connection's circle on the map. The icons are the ones that field's icon rules
+            show in the connections list (set them under Connections → Custom attributes), so a field without rules adds nothing. They
+            start at the lower right and are spaced evenly around the circle, appearing once you zoom in far enough to read names.
+          </p>
+          <p v-if="!mapIconDefinitions.length" class="small mb-0">No custom fields yet.</p>
+          <div v-else style="max-width: 28rem;">
+            <SearchableSelect v-model="form.map_icon_field_ids" :options="mapIconOptions" multiple placeholder="(none)" aria-label="Map icon fields" />
+          </div>
+        </div>
+
         <div id="introduced-by" class="mb-3">
           <h3 class="h6">Introducers</h3>
           <p class="small text-muted">
@@ -135,7 +157,7 @@ function save(): void {
           </BFormGroup>
         </div>
 
-        <BButton v-if="definitions.length || graphDefinitions.length || primaryIntroducerDefinitions.length" type="submit" size="sm" variant="primary" :disabled="form.processing || !form.isDirty">
+        <BButton v-if="definitions.length || graphDefinitions.length || mapIconDefinitions.length || primaryIntroducerDefinitions.length" type="submit" size="sm" variant="primary" :disabled="form.processing || !form.isDirty">
           Save
         </BButton>
       </form>
