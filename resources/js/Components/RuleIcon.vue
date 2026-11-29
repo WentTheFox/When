@@ -5,7 +5,7 @@
  */
 import 'flag-icons/css/flag-icons.min.css';
 import { computed } from 'vue';
-import { brandIconPath } from '../dashboard/brandIcons';
+import { brandIconPath, brandIconViewBox } from '../dashboard/brandIcons';
 import { flagIconCode } from '../dashboard/countries';
 import { paletteIconFor } from '../free/icon-palette';
 import AppIcon from './AppIcon.vue';
@@ -19,6 +19,6 @@ const palette = computed(() => paletteIconFor(props.iconKey));
 
 <template>
   <span v-if="flag" :class="`fi fi-${flag.toLowerCase()} wtf-rule-flag`" aria-hidden="true" />
-  <svg v-else-if="brand" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="wtf-icon" aria-hidden="true"><path :d="brand" /></svg>
+  <svg v-else-if="brand" xmlns="http://www.w3.org/2000/svg" fill="currentColor" class="wtf-icon" :viewBox="brandIconViewBox(iconKey)" aria-hidden="true"><path :d="brand" /></svg>
   <AppIcon v-else-if="palette" :icon="palette" />
 </template>
