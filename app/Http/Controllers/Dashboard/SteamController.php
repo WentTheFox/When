@@ -39,6 +39,42 @@ class SteamController extends Controller
         return response()->json($this->sync->summary($request->user()->refresh()));
     }
 
+    /** Step 1 of "Sign in through Steam": a plain link, answered with a redirect to Steam. */
+    public function openIdStart(Request $request): RedirectResponse
+    {
+        return redirect()->away($this->sync->beginOpenId($request->user()));
+    }
+
+    /** Step 2: Steam sent the owner back with a signed assertion of their SteamID. */
+    public function openIdCallback(Request $request): RedirectResponse
+    {
+        $settings = route('settings.edit', ['tab' => 'steam']);
+
+        try {
+            $this->sync->finishOpenId($request->user(), $request->string('state')->toString(), $request->server->getString('QUERY_STRING'));
+        } catch (SteamException $e) {
+            return redirect($settings)->withErrors(['steam_openid' => $e->getMessage()]);
+        }
+
+        return redirect($settings)->with('status', 'Signed in through Steam. Now enter your API key.');
+    }
+
+    /** Step 3: the API key, after signing in. It is checked against the signed-in profile and never sent back. */
+    public function saveKey(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'api_key' => ['required', 'string', 'regex:/^[0-9A-Fa-f]{32}$/'],
+        ], ['api_key.regex' => 'A Steam Web API key is 32 letters and digits. Copy it from steamcommunity.com/dev/apikey.']);
+
+        try {
+            $this->sync->saveKey($request->user(), strtoupper($data['api_key']));
+        } catch (SteamException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json($this->sync->summary($request->user()->refresh()));
+    }
+
     public function destroy(Request $request): RedirectResponse
     {
         $this->sync->disconnect($request->user());

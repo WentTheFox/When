@@ -18,6 +18,8 @@ export interface SteamSummary {
   account_name: string | null;
   /** The SteamID64 whose friends list is read. */
   steam_id: string | null;
+  /** Signed in through Steam, API key still to enter. */
+  awaiting_key: boolean;
   synced_at: string | null;
   /** Friends still waiting for the browser to link or create their connection. */
   pending_friends: number;
@@ -32,6 +34,7 @@ export const emptySteamSummary: SteamSummary = {
   configured: false,
   account_name: null,
   steam_id: null,
+  awaiting_key: false,
   synced_at: null,
   pending_friends: 0,
   field: null,

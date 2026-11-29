@@ -159,7 +159,7 @@ const page = usePage();
     encrypted. Disconnecting logs the session out at Telegram and forgets it, and you can also end it any time from Telegram's own Devices list.
   </p>
   <p class="mb-4">
-    Steam friends work with <strong>your own Steam Web API key</strong>, which you create at Steam and paste into Settings. A key cannot log in as you
+    Steam friends start with "Sign in through Steam", which only tells us your SteamID (no password is shared), and work with <strong>your own Steam Web API key</strong>, which you create at Steam and paste into Settings. A key cannot log in as you
     or change anything on your account; it only reads what Steam shows publicly, and only if your friends list is public. The server stores the key
     encrypted at rest with the same server-held key and uses it only to read your friends list: when you press "Sync now" and, in the background, for
     new friends only. That is not end-to-end encrypted, and anyone who could run the server could use the key while it exists. It is sent once, to be

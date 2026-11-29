@@ -253,6 +253,12 @@ Route::middleware('auth')->group(function () {
     // Steam: the owner's own Web API key and profile, manual sync, and the friends waiting to be linked.
     Route::post('/settings/steam', [SteamController::class, 'connect'])
         ->middleware('throttle:10,10')->name('settings.steam.connect');
+    Route::get('/settings/steam/openid', [SteamController::class, 'openIdStart'])
+        ->middleware('throttle:10,10')->name('settings.steam.openid.start');
+    Route::get('/settings/steam/openid/callback', [SteamController::class, 'openIdCallback'])
+        ->middleware('throttle:20,10')->name('settings.steam.openid.callback');
+    Route::post('/settings/steam/key', [SteamController::class, 'saveKey'])
+        ->middleware('throttle:10,10')->name('settings.steam.key');
     Route::put('/settings/steam', [SteamController::class, 'updateField'])->name('settings.steam.update');
     Route::delete('/settings/steam', [SteamController::class, 'destroy'])->name('settings.steam.destroy');
     Route::post('/settings/steam/sync', [SteamController::class, 'syncNow'])

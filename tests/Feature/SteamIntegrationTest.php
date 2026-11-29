@@ -10,6 +10,7 @@ use App\Models\SteamFriend;
 use App\Models\User;
 use App\Services\Account\AccountExportService;
 use App\Services\Steam\SteamClient;
+use App\Services\Steam\SteamOpenId;
 use App\Services\Steam\SteamSyncService;
 use App\Support\FieldFeatures;
 use App\Support\SteamUserId;
@@ -22,6 +23,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 use ZipStream\ZipStream;
 
@@ -424,5 +426,180 @@ class SteamIntegrationTest extends TestCase
 
         $this->assertSame(['connected' => true, 'account_name' => 'Owner', 'steam_id' => self::ME, 'synced_at' => null, 'user_id_definition_id' => $user->steam_user_id_definition_id], $props['steam']);
         $this->assertStringNotContainsString(self::KEY, json_encode($props));
+    }
+
+    /** Where Steam would send the owner back to, from the sign-in URL the server handed out. */
+    private function beginSignIn(User $user): string
+    {
+        $response = $this->actingAs($user)->get(route('settings.steam.openid.start'))->assertRedirect();
+        parse_str((string) parse_url($response->headers->get('Location'), PHP_URL_QUERY), $query);
+
+        return $query['openid_return_to'] ?? $query['openid.return_to'];
+    }
+
+    /** @param array<string, string> $override */
+    private function steamReturn(string $returnTo, array $override = []): string
+    {
+        $params = $override + [
+            'openid.ns' => 'http://specs.openid.net/auth/2.0',
+            'openid.mode' => 'id_res',
+            'openid.op_endpoint' => 'https://steamcommunity.com/openid/login',
+            'openid.claimed_id' => 'https://steamcommunity.com/openid/id/'.self::ME,
+            'openid.identity' => 'https://steamcommunity.com/openid/id/'.self::ME,
+            'openid.return_to' => $returnTo,
+            'openid.response_nonce' => '2026-11-29T00:00:00Zabc',
+            'openid.assoc_handle' => '1234567890',
+            'openid.signed' => 'signed,op_endpoint,claimed_id,identity,return_to,response_nonce,assoc_handle',
+            'openid.sig' => 'c2ln',
+        ];
+
+        // The way Steam appends them to the return_to we gave: state first, then the openid.* parameters, dots intact.
+        return parse_url($returnTo, PHP_URL_PATH).'?'.parse_url($returnTo, PHP_URL_QUERY).'&'.http_build_query($params);
+    }
+
+    private function fakeSteamLogin(bool $valid = true): Factory
+    {
+        return $this->fakeSteam([self::OLD], ['steamcommunity.com/openid/login' => Http::response($valid ? "ns:http://specs.openid.net/auth/2.0\nis_valid:true\n" : "ns:http://specs.openid.net/auth/2.0\nis_valid:false\n")]);
+    }
+
+    public function test_signing_in_sends_the_owner_to_steam_with_a_return_address_that_carries_a_one_time_state(): void
+    {
+        $user = $this->owner(connected: false);
+
+        $response = $this->actingAs($user)->get(route('settings.steam.openid.start'));
+
+        $location = (string) $response->headers->get('Location');
+        $this->assertStringStartsWith('https://steamcommunity.com/openid/login?', $location);
+        $this->assertStringContainsString('openid.mode=checkid_setup', $location);
+        $this->assertStringContainsString(urlencode(route('settings.steam.openid.callback')), $location);
+        $this->assertStringContainsString(urlencode(url('/')), $location);
+    }
+
+    public function test_coming_back_from_steam_stores_the_verified_id_without_a_key_and_the_key_step_finishes_the_connection(): void
+    {
+        $user = $this->owner(connected: false);
+        $factory = $this->fakeSteamLogin();
+        $returnTo = $this->beginSignIn($user);
+
+        $this->actingAs($user)->get($this->steamReturn($returnTo))
+            ->assertRedirect(route('settings.edit', ['tab' => 'steam']))->assertSessionHas('status');
+
+        $user->refresh();
+        $this->assertSame(self::ME, $user->steam_id);
+        $this->assertNull($user->steam_api_key);
+        $factory->assertSent(fn (Request $r) => $r->url() === 'https://steamcommunity.com/openid/login' && $r['openid.mode'] === 'check_authentication' && $r['openid.sig'] === 'c2ln');
+
+        $summary = $this->actingAs($user)->getJson(route('dashboard.steam'))->assertOk()->json();
+        $this->assertTrue($summary['awaiting_key']);
+        $this->assertFalse($summary['connected']);
+
+        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])
+            ->assertOk()->assertJson(['connected' => true, 'awaiting_key' => false, 'account_name' => 'Persona01']);
+
+        $this->assertSame(self::KEY, $user->refresh()->steam_api_key);
+        $this->assertNotSame(self::KEY, DB::table('users')->where('id', $user->id)->value('steam_api_key'));
+    }
+
+    public function test_the_key_step_needs_a_sign_in_first_and_a_good_key(): void
+    {
+        $user = $this->owner(connected: false);
+        $this->fakeSteam([self::OLD]);
+
+        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])->assertStatus(422);
+        $this->assertNull($user->refresh()->steam_api_key);
+
+        $user->forceFill(['steam_id' => self::ME])->save();
+        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => 'short'])->assertStatus(422)->assertJsonValidationErrors('api_key');
+
+        $this->fakeSteam([], ['api.steampowered.com/ISteamUser/GetPlayerSummaries/*' => Http::response('Forbidden', 403)]);
+        $this->actingAs($user)->postJson(route('settings.steam.key'), ['api_key' => self::KEY])
+            ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'rejected the API key'));
+        $this->assertNull($user->refresh()->steam_api_key);
+        $this->assertSame(self::ME, $user->steam_id, 'a bad key keeps the sign-in, so the owner can just retry');
+    }
+
+    public function test_a_return_that_steam_does_not_confirm_connects_nothing(): void
+    {
+        $user = $this->owner(connected: false);
+        $this->fakeSteamLogin(valid: false);
+
+        $this->actingAs($user)->get($this->steamReturn($this->beginSignIn($user)))
+            ->assertRedirect(route('settings.edit', ['tab' => 'steam']))->assertSessionHasErrors('steam_openid');
+
+        $this->assertNull($user->refresh()->steam_id);
+    }
+
+    /** @return iterable<string, array{array<string, string>}> */
+    public static function forgedReturns(): iterable
+    {
+        yield 'another site\'s return_to' => [['openid.return_to' => 'https://evil.example/callback']];
+        yield 'not from Steam\'s endpoint' => [['openid.op_endpoint' => 'https://evil.example/openid/login']];
+        yield 'a claimed id on another host' => [['openid.claimed_id' => 'https://evil.example/openid/id/'.self::ME, 'openid.identity' => 'https://evil.example/openid/id/'.self::ME]];
+        yield 'identity different from the claimed id' => [['openid.identity' => 'https://steamcommunity.com/openid/id/'.self::OLD]];
+        yield 'not a SteamID64' => [['openid.claimed_id' => 'https://steamcommunity.com/openid/id/12345', 'openid.identity' => 'https://steamcommunity.com/openid/id/12345']];
+        yield 'a cancelled sign-in' => [['openid.mode' => 'cancel']];
+    }
+
+    #[DataProvider('forgedReturns')]
+    public function test_a_forged_or_cancelled_return_is_refused_before_steam_is_even_asked(array $override): void
+    {
+        $user = $this->owner(connected: false);
+        $factory = $this->fakeSteamLogin();
+
+        $this->actingAs($user)->get($this->steamReturn($this->beginSignIn($user), $override))->assertSessionHasErrors('steam_openid');
+
+        $this->assertNull($user->refresh()->steam_id);
+        $factory->assertNotSent(fn (Request $r) => $r->url() === 'https://steamcommunity.com/openid/login');
+    }
+
+    public function test_a_return_without_the_state_we_issued_is_refused_and_one_state_counts_once(): void
+    {
+        $user = $this->owner(connected: false);
+        $this->fakeSteamLogin();
+        $returnTo = $this->beginSignIn($user);
+
+        $this->actingAs($user)->get(str_replace('state=', 'state=wrong', $this->steamReturn($returnTo)))->assertSessionHasErrors('steam_openid');
+        $this->assertNull($user->refresh()->steam_id);
+
+        // The failed attempt used the state up: the genuine return can no longer be replayed either.
+        $this->actingAs($user)->get($this->steamReturn($returnTo))->assertSessionHasErrors('steam_openid');
+        $this->assertNull($user->refresh()->steam_id);
+
+        $returnTo = $this->beginSignIn($user);
+        $this->actingAs($user)->get($this->steamReturn($returnTo))->assertSessionHasNoErrors();
+        $this->actingAs($user)->get($this->steamReturn($returnTo))->assertSessionHasErrors('steam_openid');
+    }
+
+    public function test_one_owners_sign_in_cannot_be_completed_by_another(): void
+    {
+        $victim = $this->owner(connected: false);
+        $attacker = $this->owner(connected: false);
+        $this->fakeSteamLogin();
+        $returnTo = $this->beginSignIn($attacker);
+
+        // The attacker lures the victim into opening the attacker's return link.
+        $this->actingAs($victim)->get($this->steamReturn($returnTo))->assertSessionHasErrors('steam_openid');
+
+        $this->assertNull($victim->refresh()->steam_id);
+    }
+
+    public function test_the_return_parameters_are_read_with_their_dots_intact(): void
+    {
+        $this->assertSame(
+            ['state' => 'abc', 'openid.mode' => 'id_res', 'openid.return_to' => 'https://x.test/a?b=c'],
+            SteamOpenId::parse('state=abc&openid.mode=id_res&openid.return_to=https%3A%2F%2Fx.test%2Fa%3Fb%3Dc'),
+        );
+    }
+
+    public function test_the_awaiting_key_state_is_not_connected_and_disconnecting_clears_it(): void
+    {
+        $user = $this->owner(connected: false);
+        $user->forceFill(['steam_id' => self::ME])->save();
+
+        $this->assertFalse(app(SteamSyncService::class)->isConnected($user));
+        $this->actingAs($user)->postJson(route('settings.steam.sync'))->assertStatus(422);
+
+        $this->actingAs($user)->delete(route('settings.steam.destroy'))->assertRedirect();
+        $this->assertNull($user->refresh()->steam_id);
     }
 }

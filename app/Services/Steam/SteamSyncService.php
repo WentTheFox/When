@@ -10,6 +10,7 @@ use App\Services\Calendar\HighlightWordsResolver;
 use App\Support\SteamUserId;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 /**
  * Pulls the owner's Steam friends list and remembers it (§0.2 tier) so friends without a connection can be linked
@@ -30,7 +31,10 @@ class SteamSyncService
     /** After an attempt (success or not), no automatic retry for this long. */
     private const AUTO_COOLDOWN_MINUTES = 10;
 
-    public function __construct(private readonly SteamClient $client) {}
+    /** How long a half-finished sign-in (key stored, Steam not yet visited) is kept. */
+    private const OPENID_TTL_MINUTES = 10;
+
+    public function __construct(private readonly SteamClient $client, private readonly SteamOpenId $openId) {}
 
     public function isConnected(User $user): bool
     {
@@ -76,6 +80,17 @@ class SteamSyncService
             throw new SteamException('No Steam profile with that custom name.');
         }
 
+        $this->storeConnection($user, $apiKey, $id);
+    }
+
+    /**
+     * Checks the key against Steam for this profile (it must exist and its friends list must be readable), and only then
+     * stores them.
+     *
+     * @throws SteamException
+     */
+    private function storeConnection(User $user, string $apiKey, string $id): void
+    {
         $me = $this->client->summaries($apiKey, [$id])[$id] ?? null;
 
         if ($me === null) {
@@ -91,6 +106,74 @@ class SteamSyncService
             'steam_account_name' => $me['name'],
             'steam_synced_at' => null,
         ])->save();
+    }
+
+    /**
+     * Step 1 of "Sign in through Steam": a one-time `state` (kept for a few minutes) ties the return to this owner, and
+     * the answer is where to send the browser. Nothing secret is involved yet: the API key comes after.
+     */
+    public function beginOpenId(User $user): string
+    {
+        $state = Str::random(40);
+
+        Cache::put($this->openIdKey($user), $state, now()->addMinutes(self::OPENID_TTL_MINUTES));
+
+        return $this->openId->loginUrl($this->openIdReturnTo($state), url('/'));
+    }
+
+    /**
+     * Step 2: Steam sent the owner back. The pending state is used up first, so a return can only ever count once. The
+     * verified SteamID is stored without a key: the owner is "signed in" and the card asks for the key next (saveKey).
+     * Signing in again replaces any earlier account and its key.
+     *
+     * @throws SteamException
+     */
+    public function finishOpenId(User $user, string $state, string $rawQuery): void
+    {
+        $expected = Cache::pull($this->openIdKey($user));
+
+        if (! is_string($expected) || ! hash_equals($expected, $state)) {
+            throw new SteamException('That sign-in expired. Sign in through Steam again.');
+        }
+
+        $id = $this->openId->verify($rawQuery, $this->openIdReturnTo($state));
+
+        $user->forceFill([
+            'steam_id' => $id,
+            'steam_api_key' => null,
+            'steam_account_name' => null,
+            'steam_synced_at' => null,
+        ])->save();
+    }
+
+    /** Signed in through Steam but no key yet: the next step is saveKey. */
+    public function awaitsKey(User $user): bool
+    {
+        return $user->steam_id !== null && $user->steam_api_key === null;
+    }
+
+    /**
+     * Step 3: the owner's API key, checked against the profile they signed in as, then stored.
+     *
+     * @throws SteamException
+     */
+    public function saveKey(User $user, string $apiKey): void
+    {
+        if (! $this->awaitsKey($user)) {
+            throw new SteamException('Sign in through Steam first.');
+        }
+
+        $this->storeConnection($user, $apiKey, (string) $user->steam_id);
+    }
+
+    private function openIdReturnTo(string $state): string
+    {
+        return route('settings.steam.openid.callback', ['state' => $state]);
+    }
+
+    private function openIdKey(User $user): string
+    {
+        return "steam-openid:{$user->id}";
     }
 
     /** Forgets the key. Friends already seen are kept. */
@@ -316,7 +399,7 @@ class SteamSyncService
     /**
      * What the Connections and Settings pages show. Never the API key.
      *
-     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
+     * @return array{connected: bool, configured: bool, account_name: ?string, steam_id: ?string, awaiting_key: bool, synced_at: ?string, pending_friends: int, field: array{id: string, type: string}|null, profiles: array<string, list<array{steam_user_id: string, known: bool, name: ?string, picture_url: ?string}>>}
      */
     public function summary(User $user): array
     {
@@ -329,6 +412,8 @@ class SteamSyncService
             'configured' => $this->isConfigured($user),
             'account_name' => $user->steam_account_name,
             'steam_id' => $user->steam_id,
+            // Signed in through Steam, API key still to enter.
+            'awaiting_key' => $this->awaitsKey($user),
             'synced_at' => $user->steam_synced_at instanceof Carbon ? $user->steam_synced_at->toIso8601String() : null,
             'pending_friends' => $this->isConfigured($user)
                 ? SteamFriend::where('user_id', $user->id)->where('status', SteamFriend::PENDING)->count()

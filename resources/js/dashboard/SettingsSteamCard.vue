@@ -1,6 +1,8 @@
 <script setup lang="ts">
 /**
- * Settings.vue's "Steam" card — the owner supplies their own Steam Web API key and profile so their friends can be listed on
+
+ * Settings.vue's "Steam" card — the owner signs in through Steam (OpenID: proves which account is theirs, no password
+ * involved), then supplies their own Steam Web API key, so their friends can be listed on
  * the Connections page and linked to connections, and picks which custom field holds a connection's Steam user id(s):
  * an identifier or identifier list.
  *
@@ -9,7 +11,7 @@
  * fetches the friends list itself, in the background too. The key is sent once, to be checked and stored, and is never
  * sent back to the browser. Field labels are §0.1 E2EE, hence the vault gate.
  */
-import { router, useForm } from '@inertiajs/vue3';
+import { router, useForm, usePage } from '@inertiajs/vue3';
 import axios from 'axios';
 import { BButton, BFormGroup, BFormInput, BFormSelect } from 'bootstrap-vue-next';
 import { computed, ref, watch } from 'vue';
@@ -65,6 +67,11 @@ function saveField(): void {
 
 const apiKey = ref('');
 const profile = ref('');
+const manual = ref(false);
+// Signed in through Steam, key still to enter.
+const awaitingKey = computed(() => !props.steam.connected && props.steam.steam_id !== null);
+// Why the sign-in failed, when Steam sent the owner back with a problem.
+const signInError = computed(() => (usePage().props.errors as Record<string, string> | undefined)?.steam_openid ?? null);
 const busy = ref(false);
 const message = ref<{ ok: boolean; text: string } | null>(null);
 
@@ -87,6 +94,22 @@ async function connect(): Promise<void> {
     router.reload({ only: ['steam'] });
   } catch (error) {
     message.value = { ok: false, text: errorText(error, 'Could not connect to Steam.') };
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveKey(): Promise<void> {
+  busy.value = true;
+  message.value = null;
+
+  try {
+    await axios.post('/settings/steam/key', { api_key: apiKey.value.trim() });
+    // The key is not kept in the page a moment longer than needed.
+    apiKey.value = '';
+    router.reload({ only: ['steam'] });
+  } catch (error) {
+    message.value = { ok: false, text: errorText(error, 'Could not check the key with Steam.') };
   } finally {
     busy.value = false;
   }
@@ -143,7 +166,8 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
       name or avatar. To refresh those, press <strong>Sync now</strong> here. Someone who unfriends you stays in the list: nothing is ever deleted.
     </p>
     <div class="alert alert-warning small" role="note">
-      <strong>You bring your own Steam Web API key.</strong> Steam has no "read my friends" permission for apps, so the server uses a key from
+      <strong>You sign in through Steam, then bring your own Steam Web API key.</strong> The sign-in only proves which account is yours: Steam
+      tells us your SteamID, and no password or key is shared with it. Steam has no "read my friends" permission for apps, so the server uses a key from
       <a href="https://steamcommunity.com/dev/apikey" target="_blank" rel="noopener noreferrer">steamcommunity.com/dev/apikey</a> to read your
       friends list. A key cannot log in as you or change anything on your account; it only reads what Steam shows publicly. Your
       <strong>friends list must be public</strong> (Steam → Privacy Settings → Friends List: Public), or Steam refuses to share it. The server keeps the key
@@ -179,17 +203,41 @@ const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.sy
         <span v-if="syncedAt" class="small text-muted">Last synced {{ syncedAt }}</span>
       </div>
 
-      <form v-else class="d-flex flex-column gap-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="connect">
+      <form v-else-if="awaitingKey" class="d-flex flex-column gap-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="saveKey">
+        <p class="small mb-1">
+          Signed in through Steam as <span class="font-monospace">{{ steam.steam_id }}</span>. One more step: the key below is used to read that account's friends list.
+        </p>
         <BFormGroup label="Steam Web API key" label-for="steam-api-key" description="32 letters and digits, from steamcommunity.com/dev/apikey.">
           <BFormInput id="steam-api-key" v-model="apiKey" type="password" size="sm" autocomplete="off" spellcheck="false" required />
         </BFormGroup>
-        <BFormGroup label="Your Steam profile" label-for="steam-profile" description="Your SteamID64, your steamcommunity.com profile URL, or your custom profile name.">
-          <BFormInput id="steam-profile" v-model="profile" size="sm" autocomplete="off" spellcheck="false" placeholder="https://steamcommunity.com/id/yourname" required />
-        </BFormGroup>
-        <div>
+        <div class="d-flex gap-2">
           <BButton type="submit" size="sm" variant="primary" :disabled="busy">{{ busy ? 'Checking…' : 'Connect' }}</BButton>
+          <BButton size="sm" variant="outline-secondary" :disabled="busy" @click="disconnect">Start over</BButton>
         </div>
       </form>
+
+      <div v-else>
+        <a class="btn btn-primary btn-sm" href="/settings/steam/openid">Sign in through Steam</a>
+        <span class="small text-muted ms-2">You'll be taken to Steam to confirm which account is yours, then brought back here.</span>
+        <div v-if="signInError" class="small text-danger mt-2" role="alert">{{ signInError }}</div>
+
+        <div class="mt-3">
+          <BButton variant="link" size="sm" class="p-0" @click="manual = !manual">
+            {{ manual ? 'Hide' : 'Steam sign-in not working? Enter your profile by hand' }}
+          </BButton>
+          <form v-if="manual" class="d-flex flex-column gap-2 mt-2" style="max-width: 28rem;" autocomplete="off" @submit.prevent="connect">
+            <BFormGroup label="Steam Web API key" label-for="steam-api-key-manual" description="32 letters and digits, from steamcommunity.com/dev/apikey.">
+              <BFormInput id="steam-api-key-manual" v-model="apiKey" type="password" size="sm" autocomplete="off" spellcheck="false" required />
+            </BFormGroup>
+            <BFormGroup label="Your Steam profile" label-for="steam-profile" description="Your SteamID64, your steamcommunity.com profile URL, or your custom profile name. Not verified: it is whatever you type.">
+              <BFormInput id="steam-profile" v-model="profile" size="sm" autocomplete="off" spellcheck="false" placeholder="https://steamcommunity.com/id/yourname" required />
+            </BFormGroup>
+            <div>
+              <BButton type="submit" size="sm" variant="primary" :disabled="busy">{{ busy ? 'Checking…' : 'Connect' }}</BButton>
+            </div>
+          </form>
+        </div>
+      </div>
 
       <div v-if="message" class="small mt-2" :class="message.ok ? 'text-muted' : 'text-danger'" role="status">{{ message.text }}</div>
       <div v-if="syncResult" class="small mt-2" :class="syncResult.ok ? 'text-success' : 'text-danger'" role="status">{{ syncResult.text }}</div>
