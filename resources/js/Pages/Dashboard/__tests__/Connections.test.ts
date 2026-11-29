@@ -29,7 +29,7 @@ const props = {
   fieldFeatures: {},
   fieldFeatureTypes: {},
   fieldMigrations: [],
-  vrchat: { configured: false, synced_at: null, auto_create_friends: false, pending_friends: 0, friends_source_id: null, highlight_field_id: null, discord_field_id: null, field: null, profiles: {} },
+  vrchat: { configured: false, synced_at: null, auto_create_friends: false, pending_friends: 0, highlight_field_id: null, discord_field_id: null, field: null, profiles: {} },
 };
 
 function renderWith(pageProps: object, hash: string, search = ''): Promise<string> {

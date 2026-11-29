@@ -205,26 +205,15 @@ class VrcxFriendsTest extends TestCase
         $this->actingAs($user)->getJson('/dashboard/vrchat/friends')->assertJsonCount(0, 'friends');
     }
 
-    public function test_the_list_is_sorted_by_name_and_carries_the_chosen_source(): void
+    public function test_the_list_is_sorted_by_name(): void
     {
         $user = $this->owner();
-        $source = ConnectionSource::create(['id' => (string) Str::uuid(), 'user_id' => $user->id, 'name_ciphertext' => 'opaque']);
-        $others = ConnectionSource::create(['id' => (string) Str::uuid(), 'user_id' => User::factory()->create()->id, 'name_ciphertext' => 'opaque']);
-
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_friends_source_id' => $others->id])->assertSessionHasErrors('vrcx_friends_source_id');
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_friends_source_id' => $source->id])->assertSessionHasNoErrors();
-        $this->assertSame($source->id, $user->refresh()->vrcx_friends_source_id);
 
         $this->fakeFriends([self::NEW, self::OLD]);
         app(VrcxSyncService::class)->sync($user, self::VRCX_CK);
 
-        $response = $this->actingAs($user)->getJson('/dashboard/vrchat/friends')->assertJsonPath('source_id', $source->id);
+        $response = $this->actingAs($user)->getJson('/dashboard/vrchat/friends');
         $this->assertSame(['Friend a1', 'Friend a3'], array_column($response->json('friends'), 'display_name'));
-        $this->actingAs($user)->get('/dashboard/connections')->assertInertia(fn ($page) => $page->where('vrchat.friends_source_id', $source->id));
-
-        $source->forceDelete();
-        $this->assertNull($user->refresh()->vrcx_friends_source_id, 'deleting the source just stops the tagging');
-        $this->actingAs($user)->patch('/settings/vrcx', ['vrcx_friends_source_id' => null])->assertSessionHasNoErrors();
     }
 
     public function test_the_list_is_per_owner_and_needs_the_feature_on(): void

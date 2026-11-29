@@ -675,7 +675,7 @@ class VrcxSyncService
      * What the Connections page shows: per connection, each linked account's
      * profile and stats.
      *
-     * @return array{configured: bool, sealed: bool, synced_at: ?string, auto_create_friends: bool, pending_friends: int, field: array{id: string, type: string}|null, friends_source_id: ?string, highlight_field_id: ?string, discord_field_id: ?string, profiles: array<string, list<array<string, mixed>>>}
+     * @return array{configured: bool, sealed: bool, synced_at: ?string, auto_create_friends: bool, pending_friends: int, field: array{id: string, type: string}|null, highlight_field_id: ?string, discord_field_id: ?string, profiles: array<string, list<array<string, mixed>>>}
      */
     public function summary(User $user): array
     {
@@ -699,7 +699,6 @@ class VrcxSyncService
             'pending_friends' => $user->vrcx_auto_create_friends
                 ? VrchatFriend::where('user_id', $user->id)->where('status', VrchatFriend::PENDING)->count()
                 : 0,
-            'friends_source_id' => $user->vrcx_friends_source_id,
             // The custom field the owner picked for Discord user IDs (the connection list marks connections that have one).
             'discord_field_id' => $user->discord_user_id_definition_id,
             // The identifier list holding each connection's highlight tokens: the browser also matches friends against it.

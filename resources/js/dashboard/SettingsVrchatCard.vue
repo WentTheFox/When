@@ -15,7 +15,6 @@ import { BButton, BFormCheckbox, BFormGroup, BFormInput, BFormSelect } from 'boo
 import { computed, ref, watch } from 'vue';
 import { ensureVaultUnlocked, openCredential, sealCredentialJson, withCredentialKey } from './sealedCredentials';
 import { decryptString } from '../crypto';
-import SearchableSelect from '../Components/SearchableSelect.vue';
 import SecretField from '../Components/SecretField.vue';
 import { rawPreview } from './rawCiphertext';
 import VaultGate from './VaultGate.vue';
@@ -26,15 +25,12 @@ type Definition = { id: string; label_ciphertext: string; type: string };
 
 const props = defineProps<{
   definitions: Definition[];
-  /** The owner's connection sources (names are E2EE, decrypted below). */
-  sources: { id: string; name_ciphertext: string; color_key: string | null }[];
   vrcx: {
     /** The server URL and key are sealed in the browser: the blob below holds them. */
     sealed: boolean;
     credentials_ciphertext: string | null;
     vrchat_user_id_definition_id: string | null;
     auto_create_friends: boolean;
-    friends_source_id: string | null;
     synced_at: string | null;
   };
 }>();
@@ -52,20 +48,7 @@ watch(vaultUnlocked, async (unlocked) => {
       labels.value[definition.id] = '(could not decrypt)';
     }
   }
-  for (const source of props.sources) {
-    try {
-      labels.value[source.id] = await decryptString(await getRecordKey(source.id), source.name_ciphertext);
-    } catch (error) {
-      console.error(error);
-      labels.value[source.id] = '(could not decrypt)';
-    }
-  }
 }, { immediate: true });
-
-const sourceOptions = computed(() => [
-  { value: '', text: '(none)' },
-  ...props.sources.map((s) => ({ value: s.id, text: labels.value[s.id] ?? rawPreview(s.name_ciphertext), swatch: s.color_key })),
-]);
 
 const fieldOptions = computed(() => [
   { value: '', text: '(none — no VRChat data is pulled)' },
@@ -87,7 +70,6 @@ const form = useForm({
   vrcx_api_key: '',
   vrchat_user_id_definition_id: props.vrcx.vrchat_user_id_definition_id ?? '',
   vrcx_auto_create_friends: props.vrcx.auto_create_friends,
-  vrcx_friends_source_id: props.vrcx.friends_source_id ?? '',
 });
 
 // With the vault open, a sealed blob is opened here to fill the form.
@@ -137,7 +119,6 @@ async function save(): Promise<void> {
     ...sealed,
     vrchat_user_id_definition_id: data.vrchat_user_id_definition_id || null,
     vrcx_auto_create_friends: data.vrcx_auto_create_friends,
-    vrcx_friends_source_id: data.vrcx_friends_source_id || null,
   })).patch('/settings/vrcx', {
     preserveScroll: true,
     onSuccess: () => {
@@ -248,10 +229,6 @@ const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.sync
             encrypted, so your browser does the matching and creating: unlock your vault on the Connections page to act on the list.
           </div>
           <div v-if="form.errors.vrcx_auto_create_friends" class="text-danger small">{{ form.errors.vrcx_auto_create_friends }}</div>
-          <BFormGroup v-if="form.vrcx_auto_create_friends" label="Source for these connections" description="Tied to each connection when it is first created; you can change it on the connection afterwards." class="mt-2" style="max-width: 28rem;">
-            <SearchableSelect v-model="form.vrcx_friends_source_id" :options="sourceOptions" aria-label="Source for these connections" />
-            <div v-if="form.errors.vrcx_friends_source_id" class="text-danger small">{{ form.errors.vrcx_friends_source_id }}</div>
-          </BFormGroup>
         </div>
 
         <div class="d-flex flex-wrap gap-2 align-items-center">

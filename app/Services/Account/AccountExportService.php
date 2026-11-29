@@ -125,7 +125,6 @@ class AccountExportService
                 'telegram_user_id_definition_id' => $user->telegram_user_id_definition_id,
                 'steam_user_id_definition_id' => $user->steam_user_id_definition_id,
                 'vrcx_auto_create_friends' => $user->vrcx_auto_create_friends,
-                'vrcx_friends_source_id' => $user->vrcx_friends_source_id,
                 // Whether a Discord account is connected, and whose. The OAuth tokens are never exported.
                 'discord_connected' => $user->discord_credentials_ciphertext !== null,
                 'discord_account_name' => $user->discord_account_name,

@@ -851,7 +851,6 @@ const friendNotice = ref('');
 
 /** The friends waiting for the owner (persisted on the server, so they are listed again after every refresh until acted on). */
 const pendingFriends = ref<PendingFriend[]>([]);
-const friendsSourceId = ref<string | null>(null);
 const friendsBusy = ref(false);
 const friendCandidates = ref<MatchCandidate[]>([]);
 const friendsReady = ref(false);
@@ -977,9 +976,8 @@ async function loadPendingFriends(): Promise<void> {
   }
 
   try {
-    const { data } = await axios.get<{ friends: PendingFriend[]; source_id: string | null }>('/dashboard/vrchat/friends');
+    const { data } = await axios.get<{ friends: PendingFriend[] }>('/dashboard/vrchat/friends');
     pendingFriends.value = data.friends;
-    friendsSourceId.value = data.source_id;
   } catch (error) {
     console.error(error);
   }
@@ -1090,7 +1088,7 @@ async function applyFriendDecisions(decisions: FriendDecision[]): Promise<void> 
           skipped.push(friend.id);
           dismissed++;
         } else if (decision.choice === 'new') {
-          await createFriendConnection(friend.display_name || friend.vrchat_user_id, friend.vrchat_user_id, field, friendsSourceId.value);
+          await createFriendConnection(friend.display_name || friend.vrchat_user_id, friend.vrchat_user_id, field, null);
           done.push(friend.id);
           created++;
         } else {

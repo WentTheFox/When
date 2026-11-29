@@ -38,9 +38,6 @@ class VrcxController extends Controller
             'vrcx_credentials_ciphertext' => ['sometimes', 'nullable', 'string', 'max:4000'],
             'credential_key' => ['sometimes', 'nullable', 'string', 'size:44'],
             'vrcx_auto_create_friends' => ['sometimes', 'boolean'],
-            // The source every connection made from a new friend is tied to; one of this owner's own, or none.
-            'vrcx_friends_source_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_sources', 'id')
-                ->where('user_id', $request->user()->id)->whereNull('deleted_at')],
             // One of this owner's own identifier / identifier-list fields; null unselects.
             'vrchat_user_id_definition_id' => ['sometimes', 'nullable', 'uuid', Rule::exists('connection_attribute_definitions', 'id')
                 ->where('user_id', $request->user()->id)->whereIn('type', FieldFeatures::BINDINGS['vrchat_user_id']['types'])->whereNull('deleted_at')],
@@ -120,9 +117,6 @@ class VrcxController extends Controller
         $user->vrcx_auto_create_friends = $autoCreate;
         $user->vrchat_user_id_definition_id = $fieldId;
         $user->discord_user_id_definition_id = $discordFieldId;
-        if (array_key_exists('vrcx_friends_source_id', $data)) {
-            $user->vrcx_friends_source_id = $data['vrcx_friends_source_id'];
-        }
 
         // A different server, key or field means whatever was synced no longer reflects the settings.
         if ($before !== [$user->vrcx_credentials_ciphertext, $user->vrchat_user_id_definition_id, $user->discord_user_id_definition_id]) {
@@ -161,7 +155,7 @@ class VrcxController extends Controller
         $user = $request->user();
 
         if (! $user->vrcx_auto_create_friends || $user->vrchat_user_id_definition_id === null) {
-            return response()->json(['friends' => [], 'source_id' => null]);
+            return response()->json(['friends' => []]);
         }
 
         $friends = VrchatFriend::where('user_id', $user->id)->where('status', VrchatFriend::PENDING)->get()
@@ -174,7 +168,7 @@ class VrcxController extends Controller
                 'picture_url' => $f->profile_picture_url,
             ])->values();
 
-        return response()->json(['friends' => $friends, 'source_id' => $user->vrcx_friends_source_id]);
+        return response()->json(['friends' => $friends]);
     }
 
     /**

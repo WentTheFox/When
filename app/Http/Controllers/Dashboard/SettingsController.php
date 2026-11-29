@@ -140,15 +140,6 @@ class SettingsController extends Controller
             'vrchatIdDefinitions' => $user->connectionAttributeDefinitions()
                 ->whereIn('type', FieldFeatures::BINDINGS['vrchat_user_id']['types'])
                 ->get(['id', 'label_ciphertext', 'type']),
-            // Names are §0.1 E2EE: the card decrypts them client-side.
-            // color_key is the source's category color (a plain palette key, not E2EE): the card draws it as a dot.
-            'connectionSources' => $user->connectionSources()->ordered()->with('category:id,color_key')
-                ->get(['id', 'name_ciphertext', 'category_id'])
-                ->map(fn ($source) => [
-                    'id' => $source->id,
-                    'name_ciphertext' => $source->name_ciphertext,
-                    'color_key' => $source->category?->color_key,
-                ])->values(),
             'vrcx' => [
                 // The server URL and key are sealed in the browser (§0.1): the owner's browser opens the blob to fill the form,
                 // the server sends no plain values.
@@ -157,7 +148,6 @@ class SettingsController extends Controller
                 'vrchat_user_id_definition_id' => $user->vrchat_user_id_definition_id,
                 'discord_user_id_definition_id' => $user->discord_user_id_definition_id,
                 'auto_create_friends' => $user->vrcx_auto_create_friends,
-                'friends_source_id' => $user->vrcx_friends_source_id,
                 'synced_at' => $user->vrcx_synced_at?->toIso8601String(),
             ],
             // Only whether a grant exists and whose it is. The tokens are sealed in the browser (§0.1) and never sent back.

@@ -271,7 +271,6 @@ class User extends Authenticatable
         'telegram_user_id_definition_id',
         'steam_user_id_definition_id',
         'vrcx_auto_create_friends',
-        'vrcx_friends_source_id',
         'dnd_event_pattern',
         'dnd_event_pattern_preview',
         'nap_event_pattern',

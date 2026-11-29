@@ -27,8 +27,6 @@ export interface VrchatSummary {
   auto_create_friends: boolean;
   /** Friends still waiting for the browser to create their connection. */
   pending_friends: number;
-  /** The connection source new-friend connections are tied to, if one is chosen. */
-  friends_source_id: string | null;
   /** The custom field chosen for Discord user IDs, if any. */
   discord_field_id: string | null;
   /** The identifier list holding each connection's highlight tokens, which friends are also matched against. */

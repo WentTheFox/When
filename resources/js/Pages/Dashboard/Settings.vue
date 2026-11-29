@@ -61,7 +61,6 @@ const props = defineProps<{
   primaryIntroducerDefinitions: { id: string; label_ciphertext: string; type: string }[];
   alternativeNamesDefinitions: { id: string; label_ciphertext: string; type: string }[];
   graphFieldDefinitions: { id: string; label_ciphertext: string; type: string }[];
-  connectionSources: { id: string; name_ciphertext: string; color_key: string | null }[];
   vrchatIdDefinitions: { id: string; label_ciphertext: string; type: string }[];
   vrcx: {
     sealed: boolean;
@@ -69,7 +68,6 @@ const props = defineProps<{
     vrchat_user_id_definition_id: string | null;
     discord_user_id_definition_id: string | null;
     auto_create_friends: boolean;
-    friends_source_id: string | null;
     synced_at: string | null;
   };
   discord: {
@@ -349,7 +347,7 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
       </BTab>
 
       <BTab :id="SETTINGS_TABS.vrchat" title="VRChat">
-        <SettingsVrchatCard :definitions="vrchatIdDefinitions" :sources="connectionSources" :vrcx="vrcx" />
+        <SettingsVrchatCard :definitions="vrchatIdDefinitions" :vrcx="vrcx" />
       </BTab>
 
       <BTab :id="SETTINGS_TABS.discord" title="Discord">
