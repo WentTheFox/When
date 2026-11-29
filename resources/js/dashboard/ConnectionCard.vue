@@ -12,7 +12,7 @@ import {
   BInputGroup,
   type InputType,
 } from 'bootstrap-vue-next';
-import { computed, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import { decryptString, encryptString } from '../crypto';
 import LanguageSelect from '../Components/LanguageSelect.vue';
 import TimezoneSelect from '../Components/TimezoneSelect.vue';
@@ -245,6 +245,21 @@ const addableFieldOptions = computed(() =>
 function addField(id: string | null | undefined): void {
   if (!id || addedFieldIds.value.includes(id)) return;
   addedFieldIds.value.push(id);
+  void revealField(id);
+}
+
+/** The field just added: scrolled into the middle of the view, briefly highlighted, and its first control focused, so typing can start at once. */
+async function revealField(id: string): Promise<void> {
+  await nextTick();
+  const el = document.querySelector<HTMLElement>(`#connection-${CSS.escape(props.connection.id)} [data-field-id="${CSS.escape(id)}"]`);
+  if (!el) return;
+
+  const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+  el.classList.add('field-just-added');
+  window.setTimeout(() => el.classList.remove('field-just-added'), 2200);
+  // preventScroll: the smooth scroll above is already on its way.
+  el.querySelector<HTMLElement>('input:not([type=hidden]):not(:disabled), textarea:not(:disabled), button.form-select:not(:disabled)')?.focus({ preventScroll: true });
 }
 
 /** Linked accounts with a name that can stand for this connection (keys match ConnectionIdentity). */
@@ -770,7 +785,7 @@ async function remove(): Promise<void> {
     <div v-if="attributeDefinitions.length" class="border-top pt-3 mt-4 mb-3">
       <h4 class="h6 text-uppercase text-body-secondary mb-0">Custom fields</h4>
     </div>
-    <BFormGroup v-for="definition in shownDefinitions" :key="definition.id" :label="definition.label" class="mb-3" :data-field-type="definition.type" :data-field-label="definition.label">
+    <BFormGroup v-for="definition in shownDefinitions" :key="definition.id" :label="definition.label" class="mb-3" :data-field-id="definition.id" :data-field-type="definition.type" :data-field-label="definition.label">
       <EncryptedInput
         v-if="definition.type === 'textarea'"
         v-model="editAttributeValues[definition.id]"
@@ -1025,3 +1040,24 @@ async function remove(): Promise<void> {
 
   </BCard>
 </template>
+
+<style scoped>
+/* A field that was just added: a soft glow that fades out, so the eye finds it. */
+:deep(.field-just-added) {
+  border-radius: var(--bs-border-radius);
+  animation: field-just-added 2.2s ease-out;
+}
+@keyframes field-just-added {
+  0%, 35% {
+    background-color: color-mix(in srgb, var(--bs-primary) 18%, transparent);
+    box-shadow: 0 0 0 0.4rem color-mix(in srgb, var(--bs-primary) 18%, transparent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0.4rem transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :deep(.field-just-added) { animation-duration: 0.01s; }
+}
+</style>
