@@ -1608,6 +1608,10 @@ hr {
 .wtf-icon-picker-scroll {
     max-height: 16rem;
     overflow-y: auto;
+    /* A scrolling box clips sideways too, which cut off the selection ring and hover zoom of icons on its edges:
+       room for them inside the box, taken back with a negative margin so the grid still lines up. */
+    padding: 0.3rem;
+    margin: -0.3rem;
 }
 
 /*
