@@ -72,6 +72,8 @@ enum IconKey: string
     case Utensils = 'utensils';
     case Gamepad = 'gamepad';
     case Music = 'music';
+    case MusicDisc = 'music-disc';
+    case DiscoBall = 'disco-ball';
     case Car = 'car';
     case Paw = 'paw';
     case ThumbsUp = 'thumbs-up';
@@ -282,6 +284,8 @@ enum IconKey: string
     {
         return match ($this) {
             self::CloudMoon => 'Cloud moon',
+            self::MusicDisc => 'Music disc',
+            self::DiscoBall => 'Disco ball',
             self::MapPin => 'Map pin',
             self::MapPinned => 'Pinned on map',
             self::MapPinPlus => 'Map pin add',
@@ -414,7 +418,7 @@ enum IconKey: string
             self::Locate, self::LocateFixed, self::Route, self::Signpost, self::Milestone, self::Waypoints => 'Travel & transport',
             self::HeartPulse, self::Pills, self::Stethoscope, self::BriefcaseMedical => 'Health',
             self::Wrench, self::Hammer, self::Key, self::House => 'Home & tools',
-            self::Music, self::Gamepad, self::Book, self::Palette, self::Paintbrush, self::Camera, self::Film, self::Guitar, self::Drum, self::PuzzlePiece, self::Ticket, self::MasksTheater, self::ChessKnight, self::VR => 'Arts & hobbies',
+            self::Music, self::MusicDisc, self::DiscoBall, self::Gamepad, self::Book, self::Palette, self::Paintbrush, self::Camera, self::Film, self::Guitar, self::Drum, self::PuzzlePiece, self::Ticket, self::MasksTheater, self::ChessKnight, self::VR => 'Arts & hobbies',
             self::Signal, self::BatteryFull, self::BatteryThreeQuarters, self::BatteryHalf, self::BatteryQuarter, self::BatteryEmpty,
             self::Signal0, self::Signal1, self::Signal2, self::Signal3, self::VolumeOff, self::VolumeLow, self::VolumeHigh, self::FaceFrown, self::FaceMeh, self::FaceSmile, self::FaceGrinBeam, self::StarHalf, self::CircleDot, self::CircleHalfStroke, self::Thermometer, self::ThermometerSnowflake, self::ThermometerSun, self::Gauge, self::Hourglass, self::TrafficLight, self::Flag, self::FlagCheckered, self::Medal, self::Trophy, self::RankingStar, self::ThumbsDown => 'Levels & ranking',
             self::Equals, self::Minus, self::ArrowUp, self::ArrowDown, self::ArrowLeft, self::ArrowRight, self::AngleUp, self::AngleDown, self::AnglesUp, self::AnglesDown, self::ArrowTrendUp, self::ArrowTrendDown => 'Arrows & direction',
@@ -467,6 +471,8 @@ enum IconKey: string
             self::VenetianMask => ['alias', 'alt', 'alternate', 'identity', 'mask', 'nickname'],
             self::Gamepad => ['games', 'gaming', 'video games'],
             self::Music => ['song', 'concert'],
+            self::MusicDisc => ['cd', 'record', 'vinyl', 'album', 'dvd', 'disk'],
+            self::DiscoBall => ['party', 'dance', 'club', 'mirror ball', 'nightlife', 'dj'],
             self::Camera => ['photo', 'photography'],
             self::Palette, self::Paintbrush => ['art', 'painting', 'drawing'],
             self::Book, self::Books => ['reading', 'study'],

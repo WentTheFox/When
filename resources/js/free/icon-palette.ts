@@ -40,6 +40,7 @@ import {
   Bike,
   Book,
   Brain,
+  Disc3,
   Briefcase,
   BriefcaseBusiness,
   BriefcaseMedical,
@@ -236,6 +237,17 @@ const trafficLight = createLucideIcon('traffic-light', [
   ['circle', { cx: '12', cy: '17', r: '1' }],
 ]);
 
+/** Lucide has no disco ball: a hanging mirrored sphere, its facets drawn as a latitude/longitude grid. */
+const discoBall = createLucideIcon('disco-ball', [
+  ['path', { d: 'M12 2v4' }],
+  ['circle', { cx: '12', cy: '14', r: '8' }],
+  ['path', { d: 'M4 14h16' }],
+  ['path', { d: 'M5.3 10h13.4' }],
+  ['path', { d: 'M5.3 18h13.4' }],
+  ['path', { d: 'M12 6c-3.5 4.5-3.5 11.5 0 16' }],
+  ['path', { d: 'M12 6c3.5 4.5 3.5 11.5 0 16' }],
+]);
+
 /** Lucide has no checkered flag: a pole, a four-by-two board and its filled squares. */
 const flagCheckered = createLucideIcon('flag-checkered', [
   ['path', { d: 'M4 22V2' }],
@@ -277,6 +289,8 @@ const ICON_KEY_TO_LUCIDE: Record<string, PaletteIcon> = {
   utensils: Utensils,
   gamepad: Gamepad,
   music: Music,
+  'music-disc': Disc3,
+  'disco-ball': discoBall,
   car: Car,
   paw: PawPrint,
   'thumbs-up': ThumbsUp,
