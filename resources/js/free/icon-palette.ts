@@ -322,6 +322,37 @@ const lion = createLucideIcon('lion', [
   ['path', { d: 'M11 14.2h2' }],
 ]);
 
+/** Lucide has no horse: a head in profile, ears up, a long muzzle and a few mane strokes. */
+const horse = createLucideIcon('horse', [
+  ['path', { d: 'M11 5.5 12 2l2 3' }],
+  ['path', { d: 'M11 5.5 5.5 13C4.5 14.5 5.5 16 7 16l3-1c1 2 1.5 4 1.5 6' }],
+  ['path', { d: 'M14 5c4 1 5 5 5 9v7' }],
+  ['path', { d: 'M10.5 9.5h.01' }],
+  ['path', { d: 'M6.3 14.2h.01' }],
+  ['path', { d: 'M17 8l-2.5 1.5M18.5 11.5l-3 1M19 15l-3 .5' }],
+]);
+
+/** The horse's shorter, rounder cousin: a shorter muzzle and a tuft of forelock. */
+const pony = createLucideIcon('pony', [
+  ['path', { d: 'M10.5 6 11 2.5l2.5 2.5' }],
+  ['path', { d: 'M10.5 6 6 12.5c-1 1.5 0 3.5 1.8 3.5l2.4-.6c.8 1.5 1.3 3 1.3 5.1' }],
+  ['path', { d: 'M13.5 5C17.5 5.5 19 9 19 13.5V21' }],
+  ['path', { d: 'M10 10h.01' }],
+  ['path', { d: 'M7 14.3h.01' }],
+  ['path', { d: 'M10.5 6c1.5.2 2.5 1.2 2.8 2.7C12 8.7 10.5 8 10.5 6z' }],
+  ['path', { d: 'M16.5 8.5 14.5 10M18.5 12l-3 1' }],
+]);
+
+/** Lucide has no dragon: a horned head in profile with spikes down the neck. */
+const dragon = createLucideIcon('dragon', [
+  ['path', { d: 'M12.5 6.5 16 2.5l-.5 5' }],
+  ['path', { d: 'M12.5 6.5C8.5 6 5.5 8.5 3.5 12.5c-.5 1.4.5 2.5 2 2.3l4.5-.8c.6 1.2 1.3 2 2.5 2.4' }],
+  ['path', { d: 'M15.5 7.5c2 1.2 3.5 3.2 3.5 6 0 3-2 5.5-5.5 6.5' }],
+  ['path', { d: 'M17 8.5l3-1.5-.5 3.2 2.5 1-2.5 1.5' }],
+  ['path', { d: 'M9.5 10h.01' }],
+  ['path', { d: 'M5.2 12.7h.01' }],
+]);
+
 /** Lucide has no checkered flag: a pole, a four-by-two board and its filled squares. */
 const flagCheckered = createLucideIcon('flag-checkered', [
   ['path', { d: 'M4 22V2' }],
@@ -440,6 +471,9 @@ const ICON_KEY_TO_LUCIDE: Record<string, PaletteIcon> = {
   panda: Panda,
   snail: Snail,
   bug: Bug,
+  horse,
+  pony,
+  dragon,
   'pizza-slice': Pizza,
   'mug-saucer': CupSoda,
   'ice-cream': IceCream,
