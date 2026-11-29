@@ -237,6 +237,13 @@ function pick(option: SelectOption | undefined): void {
 .searchable-select-panel .dropdown-item {
   white-space: normal;
 }
+/* Rows that can't be changed: faded on a darker background, whether or not they are ticked. */
+.searchable-select-panel .dropdown-item:disabled {
+  opacity: 0.55;
+  background-color: var(--bs-tertiary-bg);
+  color: var(--bs-secondary-color);
+  cursor: not-allowed;
+}
 /* Keeps flag-less rows (e.g. "(unset)") aligned with the flagged ones. */
 .searchable-select-nobox {
   display: inline-block;

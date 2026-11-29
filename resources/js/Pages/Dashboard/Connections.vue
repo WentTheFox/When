@@ -228,6 +228,9 @@ const connectionOptions = computed(() =>
  * each introducer's own key, so this is worked out here once the vault is open; nothing is stored for the target.
  */
 const introducedBy = ref<Record<string, string[]>>({});
+/** The same, split by where the listing is: in the primary introducer field (editable from the introduced connection's Sources list) or in any other introducer field (locked there). */
+const introducedByPrimary = ref<Record<string, string[]>>({});
+const introducedByOther = ref<Record<string, string[]>>({});
 /** The connections that have each source in their sources list, for the Sources tab. */
 const sourceMembers = computed<Record<string, string[]>>(() => {
   const members: Record<string, string[]> = {};
@@ -252,6 +255,7 @@ provide(DATA_READY, dataReady);
 /** Who introduced each source: the connections listing it in the primary introducer field. */
 const sourceIntroducers = ref<Record<string, string[]>>({});
 let introducedByRun = 0;
+let introducedMigrated = false;
 
 watch(
   () => [
@@ -266,6 +270,8 @@ watch(
     const fieldIds = new Set(definitions.value.filter((d) => d.type === 'introducer').map((d) => d.id));
     if (!vaultUnlocked.value || fieldIds.size === 0) {
       introducedBy.value = {};
+      introducedByPrimary.value = {};
+      introducedByOther.value = {};
       sourceIntroducers.value = {};
       introducersDecrypted.value = vaultUnlocked.value;
       return;
@@ -273,6 +279,8 @@ watch(
 
     const known = new Set(connections.value.map((c) => c.id));
     const next: Record<string, Set<string>> = {};
+    const primary: Record<string, Set<string>> = {};
+    const other: Record<string, Set<string>> = {};
     const forSources: Record<string, Set<string>> = {};
     const sourceIds = new Set(sourceItems.value.map((s) => s.id));
     for (const connection of connections.value) {
@@ -280,7 +288,10 @@ watch(
         if (!fieldIds.has(value.attribute_definition_id) || !value.value_ciphertext) continue;
         try {
           for (const target of listEntries(await decryptString(await getRecordKey(connection.id), value.value_ciphertext))) {
-            if (target !== connection.id && known.has(target)) (next[target] ??= new Set()).add(connection.id);
+            if (target !== connection.id && known.has(target)) {
+              (next[target] ??= new Set()).add(connection.id);
+              ((value.attribute_definition_id === props.primaryIntroducerFieldId ? primary : other)[target] ??= new Set()).add(connection.id);
+            }
             if (value.attribute_definition_id === props.primaryIntroducerFieldId && sourceIds.has(target)) (forSources[target] ??= new Set()).add(connection.id);
           }
         } catch (error) {
@@ -291,11 +302,54 @@ watch(
 
     if (run !== introducedByRun) return;
     introducedBy.value = Object.fromEntries(Object.entries(next).map(([id, ids]) => [id, [...ids]]));
+    const listed = (sets: Record<string, Set<string>>) => Object.fromEntries(Object.entries(sets).map(([id, ids]) => [id, [...ids]]));
+    introducedByPrimary.value = listed(primary);
+    introducedByOther.value = listed(other);
     sourceIntroducers.value = Object.fromEntries(Object.entries(forSources).map(([id, ids]) => [id, [...ids]]));
     introducersDecrypted.value = vaultUnlocked.value;
+    void migrateIntroducedField();
   },
   { immediate: true },
 );
+
+/**
+ * Introducers used to be copied into the "Introduced by" relationship field. The Sources list shows them straight from
+ * the introducers' own fields now, so once everything is decrypted the copies are dropped from that field (their
+ * introducer fields still say who introduced whom). Written as mirror updates so nothing else on a card is touched.
+ */
+async function migrateIntroducedField(): Promise<void> {
+  const fieldId = props.introducedFieldId;
+  if (introducedMigrated || !fieldId || !vaultUnlocked.value || connections.value.length < 2) return;
+  introducedMigrated = true;
+
+  try {
+    for (const connection of connections.value) {
+      const introducers = new Set(introducedBy.value[connection.id] ?? []);
+      const base = connection.attribute_values.find((v) => v.attribute_definition_id === fieldId)?.value_ciphertext ?? null;
+      if (!base || introducers.size === 0) continue;
+
+      const key = await getRecordKey(connection.id);
+      const entries = listEntries(await decryptString(key, base));
+      const kept = entries.filter((id) => !introducers.has(id));
+      if (kept.length === entries.length) continue;
+
+      const carrier = connections.value.find((c) => c.id !== connection.id);
+      if (!carrier) continue;
+
+      const padded = paddedListText(kept.join('\n'));
+      const update = {
+        connection_id: connection.id,
+        attribute_definition_id: fieldId,
+        value_ciphertext: padded === '' ? null : await encryptString(key, padded),
+      };
+      await axios.patch(`/dashboard/connections/${carrier.id}`, { mirror_values: [{ ...update, base_ciphertext: base }] });
+      onPeersUpdated([update]);
+    }
+  } catch (error) {
+    // Retried on the next page load; nothing is lost meanwhile (the field only held copies).
+    console.error(error);
+  }
+}
 
 /** The picture of the linked account that stands for the connection (its preferred identity), or null. */
 function avatarOf(connection: ConnectionRow): string | null {
@@ -2275,6 +2329,9 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                 :connection-options="connectionOptions"
                 :introduced-by="introducedBy[selectedConnection.id] ?? []"
                 :introduced-field-id="introducedFieldId"
+                :introduced-by-primary="introducedByPrimary[selectedConnection.id] ?? []"
+                :introduced-by-other="introducedByOther[selectedConnection.id] ?? []"
+                :primary-introducer-field-id="primaryIntroducerFieldId"
                 :vrchat-profiles="vrchat.profiles[selectedConnection.id]"
                 :vrchat-synced-at="vrchat.synced_at"
                 :discord-profiles="discord.profiles[selectedConnection.id]"

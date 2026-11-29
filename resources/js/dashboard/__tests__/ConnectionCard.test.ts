@@ -144,16 +144,12 @@ describe('ConnectionCard', () => {
     expect(html.indexOf('>Friends<')).toBeLessThan(html.indexOf('>Save<'));
   });
 
-  it('lists who introduced the connection in the introduced-field, marked as automatic', async () => {
-    const html = await render({
-      ...withStoredValues([{ id: 'd-friends', label: 'Friends', type: 'relationship', options: [] }]),
-      connectionOptions: [{ id: 'alice', label: 'Alice' }],
-      introducedBy: ['alice'],
-      introducedFieldId: 'd-friends',
-    });
+  it('explains that the Sources list also holds introducing connections once a primary introducer field is set', async () => {
+    const withField = await render({ connectionOptions: [{ id: 'alice', label: 'Alice' }], primaryIntroducerFieldId: 'd-intro' });
+    expect(withField).toContain('connections that introduced it');
 
-    expect(html).toContain('Alice');
-    expect(html).toContain('Introduced you to this connection');
+    const without = await render({ connectionOptions: [{ id: 'alice', label: 'Alice' }] });
+    expect(without).not.toContain('connections that introduced it');
   });
 
   it('offers a relationship field in the "add a custom field" picker like any other field', async () => {

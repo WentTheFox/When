@@ -582,8 +582,8 @@ class ConnectionController extends Controller
             ->pluck('type', 'id');
 
         foreach ($mirrors as $i => $mirror) {
-            if (($types[$mirror['attribute_definition_id']] ?? null) !== 'relationship') {
-                throw ValidationException::withMessages(["mirror_values.$i.attribute_definition_id" => 'Only a relationship field is mirrored.']);
+            if (! in_array($types[$mirror['attribute_definition_id']] ?? null, ['relationship', 'introducer'], true)) {
+                throw ValidationException::withMessages(["mirror_values.$i.attribute_definition_id" => 'Only a relationship or introducer field is mirrored.']);
             }
 
             if ($mirror['connection_id'] === $connection->id) {

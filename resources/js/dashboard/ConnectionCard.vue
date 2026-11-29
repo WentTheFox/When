@@ -92,6 +92,12 @@ const props = defineProps<{
   introducedBy?: string[];
   /** The relationship field the introducers are listed in automatically. */
   introducedFieldId?: string | null;
+  /** Of those introducers, the ones listing this connection in the primary introducer field: the Sources list can add and remove them. */
+  introducedByPrimary?: string[];
+  /** The ones listing it in any other introducer field: shown in the Sources list, but only changeable from their own card. */
+  introducedByOther?: string[];
+  /** Where a connection picked in the Sources list is written (on that connection's side); without it only sources can be picked. */
+  primaryIntroducerFieldId?: string | null;
   /** Linked VRChat accounts with cached profile and time together (§0.2 tier, not E2EE). */
   vrchatProfiles?: VrchatProfile[];
   vrchatSyncedAt?: string | null;
@@ -145,21 +151,50 @@ const editAttributeValues = ref<Record<string, string>>({});
 // The page hands the sources over in their stored order; keep it.
 const sortedSources = computed(() => props.sources);
 
+/** Introducers added to / removed from the Sources list since the card was filled in (against what the primary introducer field holds). */
+const addedIntroducers = ref<string[]>([]);
+const removedIntroducers = ref<string[]>([]);
+
+const liveConnection = (id: string) => id !== props.connection.id && connectionRefLabel(id) !== null;
+const otherIntroducers = computed(() => new Set((props.introducedByOther ?? []).filter(liveConnection)));
+/** The connections the Sources list shows as having introduced this one. */
+const shownIntroducers = computed(() => {
+  const removed = new Set(removedIntroducers.value);
+  const own = [...(props.introducedByPrimary ?? []), ...addedIntroducers.value].filter((id) => liveConnection(id) && !removed.has(id));
+
+  return [...new Set([...own, ...otherIntroducers.value])];
+});
+
+/** The Sources list holds sources (stored on the connection) and introducing connections (stored on theirs). */
+const sourcesAndIntroducers = computed({
+  get: () => [...editSourceIds.value, ...shownIntroducers.value],
+  set: (ids: string[]) => {
+    const sourceIds = new Set(props.sources.map((s) => s.id));
+    editSourceIds.value = ids.filter((id) => sourceIds.has(id));
+    const chosen = new Set(ids.filter((id) => !sourceIds.has(id)));
+    const stored = new Set((props.introducedByPrimary ?? []).filter(liveConnection));
+    addedIntroducers.value = [...chosen].filter((id) => !stored.has(id));
+    removedIntroducers.value = [...stored].filter((id) => !chosen.has(id) && !otherIntroducers.value.has(id));
+  },
+});
+
+const sourceListOptions = computed(() => [
+  ...sortedSources.value.map((s) => ({ value: s.id, text: s.label, swatch: s.color_key, sourceIcon: s.icon, keywords: s.keywords })),
+  ...relatableConnections.value
+    .filter((c) => props.primaryIntroducerFieldId || otherIntroducers.value.has(c.id))
+    .map((c) => ({ value: c.id, text: c.label, avatar: c.avatar, keywords: c.keywords, disabled: otherIntroducers.value.has(c.id) })),
+]);
+
 function otherConnectionName(id: string): string {
   return props.connectionOptions.find((c) => c.id === id)?.label ?? '?';
 }
 
-/** Introducers shown in the introduced-field: automatic, so they can't be removed here. Only ones that still exist. */
-const lockedIntroducers = computed(() => new Set((props.introducedBy ?? []).filter((id) => id !== props.connection.id && connectionRefLabel(id) !== null)));
-
-/** The entries a relationship field shows: its own, plus (in the introduced-field only) any introducer not stored yet, so it saves with the next change. */
+/** The entries a relationship field shows. (The introduced-by field is migrated into the Sources list, so it is a plain relationship field now.) */
 function shownRelationIds(definitionId: string): string[] {
-  const own = splitLines(editAttributeValues.value[definitionId]);
-
-  return definitionId === props.introducedFieldId ? [...new Set([...own, ...lockedIntroducers.value])] : own;
+  return splitLines(editAttributeValues.value[definitionId]);
 }
 
-const isLockedEntry = (definitionId: string, id: string) => definitionId === props.introducedFieldId && lockedIntroducers.value.has(id);
+const isLockedEntry = (_definitionId: string, _id: string) => false;
 
 /** What an introducer field can point at: any other connection, or any source. */
 const introducerTargets = computed(() => [
@@ -259,7 +294,7 @@ async function openRelationship(edge: { otherId: string; otherName: string; sour
 
 /** Everything the owner can edit on this card, as one comparable string. */
 function formSnapshot(): string {
-  return JSON.stringify([editName.value, editSourceIds.value, editAttributeValues.value]);
+  return JSON.stringify([editName.value, editSourceIds.value, editAttributeValues.value, addedIntroducers.value, removedIntroducers.value]);
 }
 
 /** The form as populateEditForm last filled it; null until it has. Whatever differs from this was typed by the owner. */
@@ -345,6 +380,8 @@ function inputType(type: string): InputType {
  */
 function populateEditForm(): void {
   editSourceIds.value = [...props.connection.source_ids];
+  addedIntroducers.value = [];
+  removedIntroducers.value = [];
   editName.value = name.value;
   editAttributeValues.value = { ...attributeValues.value };
   // Drop dangling connection references so saving clears them instead of resurrecting them.
@@ -373,6 +410,8 @@ const isDirty = computed(() => {
   const savedSources = [...props.connection.source_ids].sort();
   const draftSources = [...editSourceIds.value].sort();
   if (savedSources.length !== draftSources.length || savedSources.some((id, k) => id !== draftSources[k])) return true;
+
+  if (addedIntroducers.value.length > 0 || removedIntroducers.value.length > 0) return true;
 
   const ids = new Set([...Object.keys(attributeValues.value), ...Object.keys(editAttributeValues.value)]);
   return [...ids].some((id) => (editAttributeValues.value[id] ?? '') !== (attributeValues.value[id] ?? ''));
@@ -443,14 +482,6 @@ function splitLines(value: string | undefined): string[] {
 
 const saveError = ref('');
 
-/** The connections this one introduces (every introducer field, sources left out) in the given field values. */
-function introduced(values: Record<string, string>): string[] {
-  return props.attributeDefinitions
-    .filter((d) => d.type === 'introducer')
-    .flatMap((d) => splitLines(values[d.id]))
-    .filter((id) => connectionRefLabel(id) !== null);
-}
-
 /**
  * Relationships are mirrored: whoever this save added to (or removed from) a relationship field gets this
  * connection added to (or removed from) the same field on their side. Their lists are E2EE under their own
@@ -460,16 +491,11 @@ async function mirrorRelationships(): Promise<(PeerUpdate & { base_ciphertext: s
   const mirrors: (PeerUpdate & { base_ciphertext: string | null })[] = [];
 
   for (const definition of props.attributeDefinitions.filter((d) => d.type === 'relationship')) {
-    const isIntroducedField = definition.id === props.introducedFieldId;
-    // In the introduced-field, whoever this connection introduces gets this connection listed too, one way: on top
-    // of (not instead of) any mutual relationship, so a connection stays listed while either reason holds.
-    const before = new Set([...splitLines(attributeValues.value[definition.id]), ...(isIntroducedField ? introduced(attributeValues.value) : [])]);
-    const after = new Set([...splitLines(editAttributeValues.value[definition.id]), ...(isIntroducedField ? introduced(editAttributeValues.value) : [])].filter((id) => id !== props.connection.id));
-    // Introducers listed here are automatic: they were added from their side, and this must not list this connection back on theirs.
-    const skip = (id: string) => isIntroducedField && lockedIntroducers.value.has(id);
-    const added = [...after].filter((id) => !before.has(id) && !skip(id));
+    const before = new Set(splitLines(attributeValues.value[definition.id]));
+    const after = new Set(splitLines(editAttributeValues.value[definition.id]).filter((id) => id !== props.connection.id));
+    const added = [...after].filter((id) => !before.has(id));
     // A connection that no longer exists has nothing to rewrite.
-    const removed = [...before].filter((id) => !after.has(id) && connectionRefLabel(id) !== null && !skip(id));
+    const removed = [...before].filter((id) => !after.has(id) && connectionRefLabel(id) !== null);
 
     for (const peerId of [...added, ...removed]) {
       const base = props.peerCiphertext?.(peerId, definition.id) ?? null;
@@ -487,6 +513,34 @@ async function mirrorRelationships(): Promise<(PeerUpdate & { base_ciphertext: s
         base_ciphertext: base,
       });
     }
+  }
+
+  return mirrors;
+}
+
+/**
+ * A connection picked as an introducer in the Sources list lists this one in its own primary introducer field (E2EE
+ * under its key, so rewritten here, like a relationship).
+ */
+async function mirrorIntroducers(): Promise<(PeerUpdate & { base_ciphertext: string | null })[]> {
+  const fieldId = props.primaryIntroducerFieldId;
+  if (!fieldId) return [];
+
+  const mirrors: (PeerUpdate & { base_ciphertext: string | null })[] = [];
+  const added = new Set(addedIntroducers.value);
+  for (const peerId of [...addedIntroducers.value, ...removedIntroducers.value]) {
+    const base = props.peerCiphertext?.(peerId, fieldId) ?? null;
+    const peerKey = await getRecordKey(peerId);
+    const current = base ? listEntries(await decryptString(peerKey, base)) : [];
+    const next = added.has(peerId) ? [...new Set([...current, props.connection.id])] : current.filter((id) => id !== props.connection.id);
+    const padded = paddedListText(next.join('\n'));
+
+    mirrors.push({
+      connection_id: peerId,
+      attribute_definition_id: fieldId,
+      value_ciphertext: padded === '' ? null : await encryptString(peerKey, padded),
+      base_ciphertext: base,
+    });
   }
 
   return mirrors;
@@ -543,7 +597,7 @@ async function save(): Promise<void> {
       );
     }
 
-    const mirrors = await mirrorRelationships();
+    const mirrors = [...await mirrorRelationships(), ...await mirrorIntroducers()];
 
     const { data } = await axios.patch(`/dashboard/connections/${props.connection.id}`, {
       source_ids: editSourceIds.value,
@@ -640,11 +694,12 @@ async function remove(): Promise<void> {
       <div class="col-md-6">
         <BFormGroup label="Sources" class="mb-3">
           <SearchableSelect
-            v-model="editSourceIds"
+            v-model="sourcesAndIntroducers"
             multiple
             placeholder="(none)"
-            :options="sortedSources.map((source) => ({ value: source.id, text: source.label, swatch: source.color_key, sourceIcon: source.icon, keywords: source.keywords }))"
+            :options="sourceListOptions"
           />
+          <div v-if="primaryIntroducerFieldId" class="form-text">Sources this connection was met through, and connections that introduced it.</div>
         </BFormGroup>
       </div>
     </div>
