@@ -98,9 +98,11 @@ class AccountExportDecryptionScriptsTest extends TestCase
         $source = ConnectionSource::create(['user_id' => $user->id, 'category_id' => $category->id, 'name_ciphertext' => 'placeholder']);
         $plaintexts['source_name'] = 'Source Name';
         $plaintexts['source_icon'] = 'flag:de';
+        $plaintexts['source_previous_names'] = "Old Name\nOlder Name";
         $source->forceFill([
             'name_ciphertext' => $this->encryptFor($source->id, $plaintexts['source_name']),
             'icon_ciphertext' => $this->encryptFor($source->id, $plaintexts['source_icon']),
+            'previous_names_ciphertext' => $this->encryptFor($source->id, $plaintexts['source_previous_names']),
         ])->save();
 
         $connection = Connection::create(['user_id' => $user->id, 'name_ciphertext' => 'placeholder']);
@@ -202,6 +204,7 @@ class AccountExportDecryptionScriptsTest extends TestCase
 
         $this->assertSame($plaintexts['source_name'], collect($decryptedFiles['connections/sources']['records'])->first()['name'] ?? null);
         $this->assertSame($plaintexts['source_icon'], collect($decryptedFiles['connections/sources']['records'])->first()['icon'] ?? null);
+        $this->assertSame($plaintexts['source_previous_names'], collect($decryptedFiles['connections/sources']['records'])->first()['previous_names'] ?? null);
         $this->assertContains($plaintexts['category_icon'], collect($decryptedFiles['connections/source-categories']['records'])->pluck('icon'));
         $this->assertContains($plaintexts['category_name'], collect($decryptedFiles['connections/source-categories']['records'])->pluck('name'));
         $this->assertContains($plaintexts['definition_label'], collect($decryptedFiles['connections/attribute-definitions']['records'])->pluck('label'));

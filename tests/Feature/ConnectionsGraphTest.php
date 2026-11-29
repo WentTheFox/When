@@ -87,6 +87,23 @@ class ConnectionsGraphTest extends TestCase
         $this->assertNull($source->fresh()->icon_ciphertext);
     }
 
+    public function test_a_sources_previous_names_round_trip_as_one_opaque_blob(): void
+    {
+        $owner = User::factory()->create();
+        $id = (string) Str::uuid();
+
+        $this->actingAs($owner)->postJson('/dashboard/connection-sources', ['id' => $id, 'name_ciphertext' => 'n', 'previous_names_ciphertext' => 'old-names'])->assertCreated();
+        $this->assertSame('old-names', ConnectionSource::find($id)->previous_names_ciphertext);
+
+        $this->actingAs($owner)->patchJson("/dashboard/connection-sources/{$id}", ['name_ciphertext' => 'n', 'previous_names_ciphertext' => 'newer'])->assertOk();
+        $this->assertSame('newer', ConnectionSource::find($id)->previous_names_ciphertext);
+
+        $this->actingAs($owner)->patchJson("/dashboard/connection-sources/{$id}", ['name_ciphertext' => 'n', 'previous_names_ciphertext' => null])->assertOk();
+        $this->assertNull(ConnectionSource::find($id)->previous_names_ciphertext);
+
+        $this->actingAs($owner)->get('/dashboard/connections')->assertInertia(fn ($page) => $page->has('sources.0.previous_names_ciphertext'));
+    }
+
     public function test_a_source_node_carries_the_icon_it_inherits_and_whose_key_opens_it(): void
     {
         $owner = User::factory()->create();

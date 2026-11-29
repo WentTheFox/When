@@ -83,7 +83,7 @@ export interface PeerUpdate {
 
 const props = defineProps<{
   connection: ConnectionRow;
-  sources: { id: string; label: string; color_key?: string | null; icon?: string | null }[];
+  sources: { id: string; label: string; color_key?: string | null; icon?: string | null; keywords?: string[] }[];
   attributeDefinitions: { id: string; label: string; type: string; options: string[] }[];
   connectionOptions: { id: string; label: string; avatar?: string | null; keywords?: string[] }[];
   /** Another connection's stored ciphertext for a relationship field (null = none), so a save can rewrite its side too. */
@@ -164,7 +164,7 @@ const isLockedEntry = (definitionId: string, id: string) => definitionId === pro
 /** What an introducer field can point at: any other connection, or any source. */
 const introducerTargets = computed(() => [
   ...relatableConnections.value.map((c) => ({ id: c.id, label: c.label, avatar: c.avatar ?? null, keywords: c.keywords ?? [], sourceIcon: null as string | null, swatch: null as string | null | undefined })),
-  ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, keywords: [] as string[], sourceIcon: s.icon ?? null, swatch: s.color_key })),
+  ...props.sources.map((s) => ({ id: s.id, label: s.label, avatar: null, keywords: s.keywords ?? [], sourceIcon: s.icon ?? null, swatch: s.color_key })),
 ]);
 
 function sourceById(id: string) {
@@ -643,7 +643,7 @@ async function remove(): Promise<void> {
             v-model="editSourceIds"
             multiple
             placeholder="(none)"
-            :options="sortedSources.map((source) => ({ value: source.id, text: source.label, swatch: source.color_key, sourceIcon: source.icon }))"
+            :options="sortedSources.map((source) => ({ value: source.id, text: source.label, swatch: source.color_key, sourceIcon: source.icon, keywords: source.keywords }))"
           />
         </BFormGroup>
       </div>
@@ -770,7 +770,7 @@ async function remove(): Promise<void> {
           multiple
           placeholder="Add a source…"
           :aria-label="`Sources for ${definition.label}`"
-          :options="sortedSources.map((s) => ({ value: s.id, text: s.label, swatch: s.color_key, sourceIcon: s.icon }))"
+          :options="sortedSources.map((s) => ({ value: s.id, text: s.label, swatch: s.color_key, sourceIcon: s.icon, keywords: s.keywords }))"
           :disabled="!decrypted"
         />
         <ul v-if="splitLines(editAttributeValues[definition.id]).length" class="list-unstyled mt-2 mb-0">

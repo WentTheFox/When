@@ -120,7 +120,7 @@ const matches = computed<Set<string>>(() => {
   const found = new Set<string>();
   if (!query.value) return found;
   active.value.nodes.forEach((n) => {
-    if (matchConnection(nameOf(n.id), n.type === 'connection' ? (props.alternatives[n.id] ?? []) : [], query.value).matches) found.add(n.id);
+    if (matchConnection(nameOf(n.id), props.alternatives[n.id] ?? [], query.value).matches) found.add(n.id);
   });
   return found;
 });

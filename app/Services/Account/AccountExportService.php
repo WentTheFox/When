@@ -355,12 +355,13 @@ class AccountExportService
         return [
             'tier' => 'e2ee',
             'records' => $user->connectionSources()
-                ->get(['id', 'category_id', 'name_ciphertext', 'icon_ciphertext', 'color_key'])
+                ->get(['id', 'category_id', 'name_ciphertext', 'icon_ciphertext', 'previous_names_ciphertext', 'color_key'])
                 ->map(fn ($s) => [
                     'id' => $s->id,
                     'category_id' => $s->category_id,
                     'name_ciphertext' => $s->name_ciphertext,
                     'icon_ciphertext' => $s->icon_ciphertext,
+                    'previous_names_ciphertext' => $s->previous_names_ciphertext,
                     'color_key' => $s->color_key,
                     'key_ring_id' => $s->id,
                 ])->all(),

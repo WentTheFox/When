@@ -5,7 +5,7 @@ import { clearDecryptedValues } from '../clearDecryptedValues';
 describe('clearDecryptedValues', () => {
   it('drops every decrypted label, option, name and alternative name', () => {
     const state = {
-      sources: [{ label: 'Discord' }],
+      sources: [{ label: 'Discord', previous_names: ['Disc'] }],
       categories: [{ label: 'Friends' }],
       definitions: [{ label: 'Pronouns', options: ['a', 'b'] }],
       names: ref({ c1: 'Alice' }),
@@ -15,6 +15,7 @@ describe('clearDecryptedValues', () => {
     clearDecryptedValues(state, () => false);
 
     expect(state.sources[0].label).toBeUndefined();
+    expect(state.sources[0].previous_names).toBeUndefined();
     expect(state.categories[0].label).toBeUndefined();
     expect(state.definitions[0]).toEqual({ label: undefined, options: [] });
     expect(state.names.value).toEqual({});

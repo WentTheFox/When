@@ -45,6 +45,10 @@ use Illuminate\Support\Carbon;
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ConnectionSource withTrashed(bool $withTrashed = true)
  * @method static \Illuminate\Database\Eloquent\Builder<static>|ConnectionSource withoutTrashed()
  *
+ * @property string|null $previous_names_ciphertext
+ *
+ * @method static \Illuminate\Database\Eloquent\Builder<static>|ConnectionSource wherePreviousNamesCiphertext($value)
+ *
  * @mixin \Eloquent
  */
 class ConnectionSource extends Model
@@ -57,6 +61,7 @@ class ConnectionSource extends Model
         'category_id',
         'name_ciphertext',
         'icon_ciphertext',
+        'previous_names_ciphertext',
         'color_key',
         'sort_order',
     ];

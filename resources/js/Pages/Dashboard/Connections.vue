@@ -122,7 +122,7 @@ const telegram = ref<TelegramSummary>(props.telegram ?? emptyTelegramSummary);
  * decrypted. The decrypted-only views further down are what the forms and
  * connection cards use.
  */
-interface SourceItem { id: string; category_id: string | null; name_ciphertext: string; icon_ciphertext?: string | null; color_key?: string | null; label?: string; icon?: string | null }
+interface SourceItem { id: string; category_id: string | null; name_ciphertext: string; icon_ciphertext?: string | null; previous_names_ciphertext?: string | null; color_key?: string | null; label?: string; icon?: string | null; previous_names?: string[] }
 interface CategoryItem { id: string; color_key: string | null; name_ciphertext: string; icon_ciphertext?: string | null; label?: string; icon?: string | null }
 interface DefinitionItem { id: string; type: string; label_ciphertext: string | null; staged_label?: string | null; options_ciphertext: string | null; icon_rules_ciphertext: string | null; label?: string; options: string[] }
 
@@ -182,7 +182,7 @@ function ruleIconColor(icon: ResolvedIcon, selected: boolean): string | undefine
 const sources = computed(() =>
   sourceItems.value
     .filter((s): s is SourceItem & { label: string } => s.label !== undefined)
-    .map((source) => ({ id: source.id, category_id: source.category_id, label: source.label, ...sourceLook(source, categoryItems.value) })),
+    .map((source) => ({ id: source.id, category_id: source.category_id, label: source.label, keywords: source.previous_names ?? [], ...sourceLook(source, categoryItems.value) })),
 );
 const categories = computed(() =>
   categoryItems.value
@@ -228,6 +228,14 @@ const connectionOptions = computed(() =>
  * each introducer's own key, so this is worked out here once the vault is open; nothing is stored for the target.
  */
 const introducedBy = ref<Record<string, string[]>>({});
+/** The connections that have each source in their sources list, for the Sources tab. */
+const sourceMembers = computed<Record<string, string[]>>(() => {
+  const members: Record<string, string[]> = {};
+  for (const connection of connections.value) for (const sourceId of connection.source_ids) (members[sourceId] ??= []).push(connection.id);
+
+  return members;
+});
+
 /** The primary introducer field's own (decrypted) name, which labels the source's introducers. */
 const primaryIntroducerLabel = computed(() => definitions.value.find((d) => d.id === props.primaryIntroducerFieldId)?.label ?? '');
 /**
@@ -334,6 +342,13 @@ const mapNames = computed<Record<string, string>>(() => {
   for (const source of sourceItems.value) if (source.label !== undefined) names[source.id] = source.label;
 
   return names;
+});
+/** What the map's search matches besides the names: connections' other names and sources' previous names. */
+const mapAlternatives = computed<Record<string, string[]>>(() => {
+  const all: Record<string, string[]> = { ...alternativeNames.value };
+  for (const source of sourceItems.value) if (source.previous_names?.length) all[source.id] = source.previous_names;
+
+  return all;
 });
 const mapProfiles = computed<Record<string, LinkedProfiles>>(() =>
   Object.fromEntries(connections.value.map((c) => [c.id, {
@@ -585,7 +600,8 @@ watch(vaultUnlocked, async (unlocked) => {
       const key = await getRecordKey(source.id);
       const label = await decryptString(key, source.name_ciphertext);
       const icon = source.icon_ciphertext ? await decryptString(key, source.icon_ciphertext) : null;
-      if (vaultUnlocked.value) { source.icon = icon; source.label = label; } // locked mid-way: don't write it back
+      const previousNames = source.previous_names_ciphertext ? listEntries(await decryptString(key, source.previous_names_ciphertext)) : [];
+      if (vaultUnlocked.value) { source.icon = icon; source.previous_names = previousNames; source.label = label; } // locked mid-way: don't write it back
     } catch (error) {
       console.error(error);
     }
@@ -1669,7 +1685,7 @@ async function addSource(name: string): Promise<void> {
     const key = await createRecordKey(id);
     const nameCiphertext = await encryptString(key, name);
     await axios.post('/dashboard/connection-sources', { id, name_ciphertext: nameCiphertext });
-    sourceItems.value.push({ id, category_id: null, name_ciphertext: nameCiphertext, label: name });
+    sourceItems.value.push({ id, category_id: null, name_ciphertext: nameCiphertext, label: name, previous_names: [] });
     await placeAndSave(sourceItems, 'sources', id, labelOfItem);
   } catch (error) {
     console.error(error);
@@ -1711,16 +1727,18 @@ async function introducerMirrors(sourceId: string, introducers: string[]): Promi
   return mirrors;
 }
 
-async function updateSource(id: string, name: string, categoryId: string | null, icon: string | null, colorKey: string | null, introducers: string[] | null): Promise<void> {
+async function updateSource(id: string, name: string, categoryId: string | null, icon: string | null, colorKey: string | null, introducers: string[] | null, previousNames: string[]): Promise<void> {
   if (!dataReady.value) return;
   try {
     const mirrors = introducers ? await introducerMirrors(id, introducers) : [];
     const key = await getRecordKey(id);
     const nameCiphertext = await encryptString(key, name);
     const iconCiphertext = icon ? await encryptString(key, icon) : null;
+    const previousNamesCiphertext = previousNames.length ? await encryptString(key, paddedListText(previousNames.join('\n'))) : null;
     await axios.patch(`/dashboard/connection-sources/${id}`, {
       name_ciphertext: nameCiphertext,
       icon_ciphertext: iconCiphertext,
+      previous_names_ciphertext: previousNamesCiphertext,
       color_key: colorKey,
       category_id: categoryId,
       ...(mirrors.length ? { mirror_values: mirrors } : {}),
@@ -1731,6 +1749,8 @@ async function updateSource(id: string, name: string, categoryId: string | null,
       source.name_ciphertext = nameCiphertext;
       source.icon_ciphertext = iconCiphertext;
       source.icon = icon;
+      source.previous_names_ciphertext = previousNamesCiphertext;
+      source.previous_names = previousNames;
       source.color_key = colorKey;
       source.label = name;
       source.category_id = categoryId;
@@ -2173,7 +2193,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
                     v-model="newSourceIds"
                     multiple
                     placeholder="(none)"
-                    :options="sources.map((source) => ({ value: source.id, text: source.label, swatch: source.color_key, sourceIcon: source.icon }))"
+                    :options="sources.map((source) => ({ value: source.id, text: source.label, swatch: source.color_key, sourceIcon: source.icon, keywords: source.keywords }))"
                   />
                 </BFormGroup>
                 <BButton size="sm" variant="primary" @click="createConnection">Create</BButton>
@@ -2281,7 +2301,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
 
       <BTab :id="PAGE_TABS.sources">
         <template #title>Sources <BBadge variant="secondary" pill class="ms-1">{{ sourceItems.length }}</BBadge></template>
-        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" :connection-options="connectionOptions" :introducers="sourceIntroducers" :introducers-enabled="!!primaryIntroducerFieldId" :introducers-label="primaryIntroducerLabel" @add="addSource" @update="updateSource" @remove="removeSource" @open-connection="openConnectionTab" />
+        <SourcesPanel v-model:selected-id="selectedSourceId" :sources="sourceItems" :categories="categories" :connection-options="connectionOptions" :introducers="sourceIntroducers" :members="sourceMembers" :introducers-enabled="!!primaryIntroducerFieldId" :introducers-label="primaryIntroducerLabel" @add="addSource" @update="updateSource" @remove="removeSource" @open-connection="openConnectionTab" />
       </BTab>
 
       <BTab :id="PAGE_TABS.categories">
@@ -2323,7 +2343,7 @@ async function migrateDefinition(id: string, to: string, options: MigrateOptions
           :categories="mapCategories"
           :profiles="mapProfiles"
           :names="mapNames"
-          :alternatives="alternativeNames"
+          :alternatives="mapAlternatives"
           :shown="pageTab === PAGE_TABS.map"
           :version="mapVersion"
           @open="openFromMap"

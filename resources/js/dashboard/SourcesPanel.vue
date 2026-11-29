@@ -9,6 +9,7 @@ import EncryptedInput from '../Components/EncryptedInput.vue';
 import EncryptedText from '../Components/EncryptedText.vue';
 import SourceBadge from '../Components/SourceBadge.vue';
 import SwatchDot from '../Components/SwatchDot.vue';
+import { matchConnection } from './alternativeNames';
 import { requestConfirm } from './confirmModal';
 import ColorPicker from './ColorPicker.vue';
 import IconPicker from './IconPicker.vue';
@@ -27,6 +28,10 @@ interface SourceOption {
   icon?: string | null;
   /** The source's own palette color; null to use its category's. */
   color_key?: string | null;
+  /** The raw E2EE previous names, shown until `previous_names` has been decrypted. */
+  previous_names_ciphertext?: string | null;
+  /** Names the source went by before, or goes by as well; searches and pickers find it by them. Undefined until decrypted. */
+  previous_names?: string[];
 }
 
 interface CategoryOption {
@@ -44,12 +49,14 @@ const props = withDefaults(defineProps<{
   connectionOptions?: { id: string; label: string; avatar?: string | null; keywords?: string[] }[];
   /** Who introduced each source (source id to connection ids), from the connections' primary introducer field. */
   introducers?: Record<string, string[]>;
+  /** The connections that have each source in their sources list (source id to connection ids). */
+  members?: Record<string, string[]>;
   /** False until a primary introducer field is chosen in Settings. */
   introducersEnabled?: boolean;
   /** The name of the primary introducer field, named in the help text ('' until it has been decrypted). */
   introducersLabel?: string;
-}>(), { connectionOptions: () => [], introducers: () => ({}), introducersEnabled: false, introducersLabel: '' });
-const emit = defineEmits<{ openConnection: [string]; add: [string]; update: [string, string, string | null, string | null, string | null, string[] | null]; remove: [string] }>();
+}>(), { connectionOptions: () => [], introducers: () => ({}), members: () => ({}), introducersEnabled: false, introducersLabel: '' });
+const emit = defineEmits<{ openConnection: [string]; add: [string]; update: [string, string, string | null, string | null, string | null, string[] | null, string[]]; remove: [string] }>();
 
 /** What a source shows before its name: its own icon/color, else its category's. */
 function lookOf(source: SourceOption) {
@@ -66,6 +73,8 @@ const editIcon = ref<string | null>(null);
 const editColorKey = ref<string | null>(null);
 /** The connections that introduced the open source. */
 const editIntroducers = ref<string[]>([]);
+/** The open source's previous names, one per line. */
+const editPreviousNames = ref('');
 const theme = useResolvedTheme();
 /** What the open source shows right now (its overrides over its category's), for the preview and the picker tint. */
 const editLook = computed(() => sourceLook({ category_id: editCategoryId.value, icon: editIcon.value, color_key: editColorKey.value }, props.categories));
@@ -79,7 +88,21 @@ const editTint = computed(() => {
 const filteredSources = computed(() => {
   const query = newName.value.trim().toLowerCase();
   if (!query) return props.sources;
-  return props.sources.filter((s) => (s.label ?? '').toLowerCase().includes(query));
+  return props.sources.filter((s) => matchConnection(s.label ?? '', s.previous_names ?? [], query).matches);
+});
+
+/** The previous name that matched the search, when the current name did not (so the list can say why it is there). */
+function matchedPreviousName(source: SourceOption): string | null {
+  const query = newName.value.trim().toLowerCase();
+
+  return query ? matchConnection(source.label ?? '', source.previous_names ?? [], query).via : null;
+}
+
+/** The open source's connections, in the page's connection order. */
+const memberOptions = computed(() => {
+  const ids = new Set(props.members[selectedId.value ?? ''] ?? []);
+
+  return props.connectionOptions.filter((c) => ids.has(c.id));
 });
 
 function add(): void {
@@ -106,13 +129,19 @@ watch(selected, (current) => {
   editIcon.value = current?.icon ?? null;
   editColorKey.value = current?.color_key ?? null;
   editIntroducers.value = [...(props.introducers[current?.id ?? ''] ?? [])];
+  editPreviousNames.value = (current?.previous_names ?? []).join('\n');
 }, { immediate: true, deep: true });
 // The list arrives (or changes) after the connections decrypt.
 watch(() => props.introducers, () => { editIntroducers.value = [...(props.introducers[selectedId.value ?? ''] ?? [])]; }, { deep: true });
 
+/** The names in a one-per-line field: trimmed, blanks and repeats dropped. */
+function namesOf(text: string): string[] {
+  return [...new Set(text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean))];
+}
+
 function save(): void {
   if (!selectedId.value || !editName.value || pending.value) return;
-  emit('update', selectedId.value, editName.value, editCategoryId.value, editIcon.value, editColorKey.value, props.introducersEnabled ? editIntroducers.value : null);
+  emit('update', selectedId.value, editName.value, editCategoryId.value, editIcon.value, editColorKey.value, props.introducersEnabled ? editIntroducers.value : null, namesOf(editPreviousNames.value));
 }
 
 async function remove(): Promise<void> {
@@ -152,6 +181,8 @@ async function remove(): Promise<void> {
               <SourceBadge v-if="lookOf(source).icon" :icon-key="lookOf(source).icon!" :color-key="lookOf(source).color_key" class="me-2" />
               <SwatchDot v-else :color-key="lookOf(source).color_key" class="me-2" />
               <EncryptedText :value="source.label" :ciphertext="source.name_ciphertext" />
+              <!-- The search found this source by a previous name. -->
+              <small v-if="matchedPreviousName(source)" class="ms-1 opacity-75">(also “{{ matchedPreviousName(source) }}”)</small>
             </button>
           </div>
         </LockedOverlay>
@@ -161,6 +192,19 @@ async function remove(): Promise<void> {
         <LockedOverlay v-if="selected">
           <BFormGroup label="Name" class="mb-3">
             <EncryptedInput v-model="editName" :ciphertext="selected.name_ciphertext" :pending="pending" type="text" size="sm" />
+          </BFormGroup>
+          <BFormGroup label="Previous names" class="mb-3">
+            <EncryptedInput
+              v-model="editPreviousNames"
+              :ciphertext="selected.previous_names_ciphertext"
+              :pending="pending || selected.previous_names === undefined"
+              multiline
+              size="sm"
+              rows="2"
+              placeholder="One per line"
+              autocomplete="off"
+            />
+            <div class="form-text">Other names this source went by (for example before a rename). Searches and pickers find it by them too.</div>
           </BFormGroup>
           <BFormGroup label="Category" class="mb-3">
             <BFormSelect v-model="editCategoryId" size="sm" :disabled="pending">
@@ -210,6 +254,18 @@ async function remove(): Promise<void> {
             </ul>
             <div class="form-text">Kept in each connection's “{{ introducersLabel || 'introducer' }}” field, so the two stay in step.</div>
           </BFormGroup>
+          <BFormGroup :label="`Connections (${memberOptions.length})`" class="mb-3">
+            <p v-if="!memberOptions.length" class="small text-muted mb-0">No connection has this source in its sources list.</p>
+            <ul v-else class="list-unstyled mb-0 wtf-source-members">
+              <li v-for="member in memberOptions" :key="member.id" class="d-flex align-items-center gap-2 mb-1">
+                <ConnectionAvatar :src="member.avatar" />
+                <span>{{ member.label || '?' }}</span>
+                <BButton size="sm" variant="outline-secondary" :aria-label="`Open ${member.label}`" :title="`Open ${member.label}`" @click="emit('openConnection', member.id)">
+                  <AppIcon :icon="ArrowRightIcon" /> Open
+                </BButton>
+              </li>
+            </ul>
+          </BFormGroup>
           <BButton size="sm" variant="primary" :disabled="pending" @click="save">Save</BButton>
           <BButton size="sm" variant="outline-danger" class="ms-2" :disabled="pending" @click="remove">Delete</BButton>
         </LockedOverlay>
@@ -218,3 +274,8 @@ async function remove(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* A busy source can have hundreds of members: scroll inside the pane instead of stretching the page. */
+.wtf-source-members { max-height: 16rem; overflow-y: auto; }
+</style>

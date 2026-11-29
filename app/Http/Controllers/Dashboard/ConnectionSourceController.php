@@ -15,7 +15,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 /**
- * name_ciphertext and icon_ciphertext are client-vault E2EE (§0.1) — see ConnectionController's doc comment.
+ * name_ciphertext, icon_ciphertext and previous_names_ciphertext are client-vault E2EE (§0.1) — see ConnectionController's doc comment.
  * color_key is a plaintext palette key, like the category's; both icon and color are overrides of the category's.
  */
 class ConnectionSourceController extends Controller
@@ -32,6 +32,8 @@ class ConnectionSourceController extends Controller
             'category_id' => ['nullable', 'uuid', Rule::exists('connection_source_categories', 'id')->where('user_id', $request->user()->id)],
             'name_ciphertext' => ['required', 'string'],
             'icon_ciphertext' => ['nullable', 'string'],
+            // One padded newline-separated list, E2EE under the source's key; null clears it.
+            'previous_names_ciphertext' => ['nullable', 'string'],
             // Null: use the category's color.
             'color_key' => ['nullable', Rule::enum(ColorSwatchKey::class)],
         ]);
@@ -48,6 +50,8 @@ class ConnectionSourceController extends Controller
             'category_id' => ['nullable', 'uuid', Rule::exists('connection_source_categories', 'id')->where('user_id', $request->user()->id)],
             'name_ciphertext' => ['required', 'string'],
             'icon_ciphertext' => ['nullable', 'string'],
+            // One padded newline-separated list, E2EE under the source's key; null clears it.
+            'previous_names_ciphertext' => ['nullable', 'string'],
             // Null: use the category's color.
             'color_key' => ['nullable', Rule::enum(ColorSwatchKey::class)],
             // Who introduced this source: each entry is one connection's value in the primary introducer field (E2EE under
