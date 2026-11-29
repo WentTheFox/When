@@ -237,7 +237,7 @@ describe('ConnectionCard', () => {
     expect(html).toContain('>Nickname<');
     expect(html).not.toContain('>Mail<');
     expect(html).toContain('Add a custom field…');
-    expect(buttonLabels(html)).toContain('Add field');
+    expect(buttonLabels(html)).not.toContain('Add field');
   });
 
   it('gives a url field an open-in-a-new-tab button, disabled while there is no valid link', async () => {

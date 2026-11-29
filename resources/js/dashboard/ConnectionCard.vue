@@ -222,7 +222,6 @@ const relatableConnections = computed(() =>
 
 /** Custom fields the owner asked to fill in on this card although they have no value yet (it remounts per connection, so this starts empty). */
 const addedFieldIds = ref<string[]>([]);
-const newFieldId = ref('');
 
 /** A custom field shows once it has a value (saved or being typed); the rest wait behind the "add a field" picker. */
 function hasValue(id: string): boolean {
@@ -242,10 +241,10 @@ const addableFieldOptions = computed(() =>
     .map((d) => ({ value: d.id, text: d.label, icon: ATTRIBUTE_TYPE_ICONS[d.type] })),
 );
 
-function addField(): void {
-  if (!newFieldId.value) return;
-  addedFieldIds.value.push(newFieldId.value);
-  newFieldId.value = '';
+/** Picking a field adds it right away; the picker itself always stays empty. */
+function addField(id: string | null | undefined): void {
+  if (!id || addedFieldIds.value.includes(id)) return;
+  addedFieldIds.value.push(id);
 }
 
 /** Linked accounts with a name that can stand for this connection (keys match ConnectionIdentity). */
@@ -992,15 +991,14 @@ async function remove(): Promise<void> {
         size="sm"
       />
     </BFormGroup>
-    <div v-if="addableFieldOptions.length" class="input-group input-group-sm mb-3">
+    <div v-if="addableFieldOptions.length" class="mb-3">
       <SearchableSelect
-        v-model="newFieldId"
-        class="flex-grow-1"
+        model-value=""
         placeholder="Add a custom field…"
         aria-label="Custom field to add"
         :options="addableFieldOptions"
+        @update:model-value="addField(String($event))"
       />
-      <BButton variant="outline-secondary" size="sm" :disabled="!newFieldId" @click="addField">Add field</BButton>
     </div>
 
     <BButton size="sm" variant="primary" :disabled="!decrypted || !isDirty || !urlFieldsValid" @click="save">Save</BButton>

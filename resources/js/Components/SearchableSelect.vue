@@ -229,6 +229,8 @@ function pick(option: SelectOption | undefined): void {
   z-index: 1080;
   min-width: 12rem;
   overflow: hidden;
+  /* Lifts the open list off the form controls behind it. */
+  box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.35), 0 0 0 1px var(--bs-border-color);
 }
 .searchable-select-panel ul {
   max-height: 16rem;
