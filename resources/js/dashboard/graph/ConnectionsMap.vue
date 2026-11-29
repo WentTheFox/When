@@ -211,6 +211,17 @@ const ruleBadges = computed(() => {
   });
 });
 
+/**
+ * The colour of an introducer link (its line and arrowhead) that starts at `originId`: the source's own colour when that
+ * is a source with one (its override, else its category's, as the server resolves it), else the shared introducer grey.
+ * Links that start at a connection keep the grey, even when they point at a source.
+ */
+function introducerLinkColor(originId: string, dark: boolean): string {
+  const origin = nodeById.value.get(originId);
+
+  return origin?.type === 'source' && origin.color_key ? colorOf(origin) : INTRODUCER_COLOR[dark ? 'dark' : 'light'];
+}
+
 function colorOf(node: GraphNode): string {
   const swatch = swatchByKey(node.color_key ?? undefined) ?? swatchByKey('blue');
   return swatch ? (resolvedTheme.value === 'dark' ? swatch.dark : swatch.light) : '#6181b6';
@@ -313,7 +324,7 @@ function draw(): void {
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
-    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' || e.kind === 'introduced' ? INTRODUCER_COLOR[dark ? 'dark' : 'light'] : 'rgba(137,135,129,0.45)';
+    ctx.strokeStyle = highlighted ? (dark ? 'rgba(220,220,215,0.85)' : 'rgba(60,60,58,0.8)') : e.kind === 'introducer' || e.kind === 'introduced' ? introducerLinkColor(e.kind === 'introduced' ? e.to : e.from, dark) : 'rgba(137,135,129,0.45)';
     ctx.lineWidth = highlighted ? 2 : Math.max(0.75, Math.min(2, view.scale * 0.6));
     ctx.stroke();
   });
@@ -323,7 +334,6 @@ function draw(): void {
   //  - introducer fields: from the connection that led to meeting or discovering, to the connection or source;
   //  - a source always introduces: from it to each connection met through it (unless that connection introduced the source).
   // Links to sources a connection is merely part of ('member') stay plain lines.
-  const introducerColor = INTRODUCER_COLOR[dark ? 'dark' : 'light'];
   const targetOf = new Map(active.value.nodes.map((n) => [n.id, n]));
   arrows.forEach((arrow) => {
     const a = screen(arrow.from); const b = screen(arrow.to); const target = targetOf.get(arrow.to);
@@ -337,7 +347,7 @@ function draw(): void {
     ctx.lineTo(tipX - len * Math.cos(angle - Math.PI / 7), tipY - len * Math.sin(angle - Math.PI / 7));
     ctx.lineTo(tipX - len * Math.cos(angle + Math.PI / 7), tipY - len * Math.sin(angle + Math.PI / 7));
     ctx.closePath();
-    ctx.fillStyle = introducerColor;
+    ctx.fillStyle = introducerLinkColor(arrow.from, dark);
     ctx.fill();
   });
 
