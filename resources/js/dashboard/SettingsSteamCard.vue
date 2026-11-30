@@ -184,6 +184,9 @@ async function syncNow(): Promise<void> {
 
 const hasField = computed(() => props.steam.user_id_definition_id !== null);
 const syncedAt = computed(() => (props.steam.synced_at ? new Date(props.steam.synced_at).toLocaleString() : null));
+
+// Read by the combined tab's "Sync all" button.
+defineExpose({ syncNow, canSync: computed(() => props.steam.connected && hasField.value && !form.isDirty), syncing });
 </script>
 
 <template>

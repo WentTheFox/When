@@ -31,12 +31,9 @@ import DashboardLayout from '../../Layouts/DashboardLayout.vue';
 import { useLiveThemePreview } from '../../dashboard/liveThemePreview';
 import SettingsActivityLocalizationsCard from '../../dashboard/SettingsActivityLocalizationsCard.vue';
 import SettingsCalendarCard from '../../dashboard/SettingsCalendarCard.vue';
+import SettingsExternalConnectionsCard from '../../dashboard/SettingsExternalConnectionsCard.vue';
 import SettingsConnectionsCard from '../../dashboard/SettingsConnectionsCard.vue';
 import SettingsShareLinksCard from '../../dashboard/SettingsShareLinksCard.vue';
-import SettingsDiscordCard from '../../dashboard/SettingsDiscordCard.vue';
-import SettingsSteamCard from '../../dashboard/SettingsSteamCard.vue';
-import SettingsTelegramCard from '../../dashboard/SettingsTelegramCard.vue';
-import SettingsVrchatCard from '../../dashboard/SettingsVrchatCard.vue';
 import SettingsEventMatchingCard from '../../dashboard/SettingsEventMatchingCard.vue';
 import SettingsAvailabilityCard from '../../dashboard/SettingsAvailabilityCard.vue';
 import SettingsPublicPageCard from '../../dashboard/SettingsPublicPageCard.vue';
@@ -350,20 +347,14 @@ const previewAvailability = ref<AvailabilityResponse | null>(null);
         />
       </BTab>
 
-      <BTab :id="SETTINGS_TABS.vrchat" title="VRChat">
-        <SettingsVrchatCard :definitions="vrchatIdDefinitions" :vrcx="vrcx" />
-      </BTab>
-
-      <BTab :id="SETTINGS_TABS.discord" title="Discord">
-        <SettingsDiscordCard :definitions="vrchatIdDefinitions" :discord="discord" />
-      </BTab>
-
-      <BTab v-if="telegram.available" :id="SETTINGS_TABS.telegram" title="Telegram">
-        <SettingsTelegramCard :definitions="vrchatIdDefinitions" :telegram="telegram" />
-      </BTab>
-
-      <BTab :id="SETTINGS_TABS.steam" title="Steam">
-        <SettingsSteamCard :definitions="vrchatIdDefinitions" :steam="steam" />
+      <BTab :id="SETTINGS_TABS.external" title="External connections">
+        <SettingsExternalConnectionsCard
+          :definitions="vrchatIdDefinitions"
+          :vrcx="vrcx"
+          :discord="discord"
+          :telegram="telegram"
+          :steam="steam"
+        />
       </BTab>
 
       <BTab :id="SETTINGS_TABS.public" title="Public page">

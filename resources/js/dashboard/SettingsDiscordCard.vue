@@ -189,6 +189,9 @@ const connectError = computed(() => page.props.errors?.discord ?? null);
 
 const hasField = computed(() => props.discord.user_id_definition_id !== null);
 const syncedAt = computed(() => (props.discord.synced_at ? new Date(props.discord.synced_at).toLocaleString() : null));
+
+// Read by the combined tab's "Sync all" button.
+defineExpose({ syncNow, canSync: computed(() => props.discord.available && props.discord.connected && hasField.value && !form.isDirty), syncing });
 </script>
 
 <template>

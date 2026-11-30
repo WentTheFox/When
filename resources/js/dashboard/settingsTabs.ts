@@ -2,10 +2,12 @@
  * Tabs of the Settings page and their URL, so a reload (or a link) reopens
  * the same one:
  *
- *   ?tab=vrchat        the tab itself (Calendar is the default and is omitted)
+ *   ?tab=external      the tab itself (Calendar is the default and is omitted)
  *   #share-links       an element id: the tab holding it opens and it scrolls into view
  *
- * The older `#tab=vrchat` form is still understood.
+ * The older `#tab=external` form is still understood, and so are the names of the four tabs that were merged
+ * into External connections (`vrchat`, `discord`, `telegram`, `steam`: the OAuth callbacks still redirect to
+ * `?tab=discord`), see LEGACY_TABS.
  *
  * Element-id links already exist (the "Choose one below" links between cards, a
  * link from the custom attributes panel), and a link into a card that sits in a
@@ -21,10 +23,7 @@ export const SETTINGS_TABS = {
   activities: 'settings-tab-activities',
   sharing: 'settings-tab-sharing',
   connections: 'settings-tab-connections',
-  vrchat: 'settings-tab-vrchat',
-  discord: 'settings-tab-discord',
-  telegram: 'settings-tab-telegram',
-  steam: 'settings-tab-steam',
+  external: 'settings-tab-external',
   public: 'settings-tab-public',
 } as const;
 
@@ -43,17 +42,25 @@ const ANCHOR_TABS: Record<string, SettingsTabName> = {
   'bypass-dnd': 'sharing',
   connections: 'connections',
   'alternative-names': 'connections',
-  vrchat: 'vrchat',
-  'vrchat-user-id': 'vrchat',
-  'vrchat-friends': 'vrchat',
-  discord: 'discord',
-  'discord-user-id': 'discord',
-  telegram: 'telegram',
-  'telegram-user-id': 'telegram',
-  steam: 'steam',
-  'steam-user-id': 'steam',
+  vrchat: 'external',
+  'vrchat-user-id': 'external',
+  'vrchat-friends': 'external',
+  discord: 'external',
+  'discord-user-id': 'external',
+  telegram: 'external',
+  'telegram-user-id': 'external',
+  steam: 'external',
+  'steam-user-id': 'external',
   public_page_title: 'public',
 };
+
+/** Tab names that no longer exist on their own: they all open External connections now. */
+const LEGACY_TABS = ['vrchat', 'discord', 'telegram', 'steam'];
+
+/** Maps a legacy tab name to its current one; anything else is returned as is. */
+function normalizeTab(value: string | null | undefined): string | null | undefined {
+  return value && LEGACY_TABS.includes(value) ? 'external' : value;
+}
 
 export function isSettingsTab(value: string | null | undefined): value is SettingsTabName {
   return !!value && Object.prototype.hasOwnProperty.call(SETTINGS_TABS, value);
@@ -76,11 +83,11 @@ export interface SettingsHashState {
 
 /** Reads `?tab=` first, then an element-id hash (or the older `#tab=` form). */
 export function parseSettingsHash(hash: string, search = ''): SettingsHashState {
-  const queryTab = readTabParam(search);
+  const queryTab = normalizeTab(readTabParam(search));
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
 
   if (raw === '' || raw.includes('=')) {
-    const tab = isSettingsTab(queryTab) ? queryTab : raw === '' ? null : new URLSearchParams(raw).get('tab');
+    const tab = isSettingsTab(queryTab) ? queryTab : raw === '' ? null : normalizeTab(new URLSearchParams(raw).get('tab'));
     return { tab: isSettingsTab(tab) ? tab : DEFAULT_TAB };
   }
 

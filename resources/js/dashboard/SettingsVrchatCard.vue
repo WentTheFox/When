@@ -165,6 +165,9 @@ const hasSavedKey = computed(() => props.vrcx.sealed);
 const connected = computed(() => props.vrcx.sealed);
 const ready = computed(() => connected.value && props.vrcx.vrchat_user_id_definition_id !== null);
 const syncedAt = computed(() => (props.vrcx.synced_at ? new Date(props.vrcx.synced_at).toLocaleString() : null));
+
+// Read by the combined tab's "Sync all" button.
+defineExpose({ syncNow, canSync: computed(() => ready.value && !form.isDirty), syncing });
 </script>
 
 <template>

@@ -174,6 +174,9 @@ async function syncNow(): Promise<void> {
 
 const hasField = computed(() => props.telegram.user_id_definition_id !== null);
 const syncedAt = computed(() => (props.telegram.synced_at ? new Date(props.telegram.synced_at).toLocaleString() : null));
+
+// Read by the combined tab's "Sync all" button.
+defineExpose({ syncNow, canSync: computed(() => props.telegram.available && props.telegram.connected && hasField.value && !form.isDirty), syncing });
 </script>
 
 <template>

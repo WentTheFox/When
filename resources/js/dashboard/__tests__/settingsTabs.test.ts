@@ -15,10 +15,13 @@ describe('settings tab hash', () => {
       expect(parseSettingsHash('', buildSettingsSearch(tab))).toEqual({ tab });
     }
     expect(buildSettingsSearch('calendar')).toBe('');
-    expect(buildSettingsSearch('vrchat')).toBe('?tab=vrchat');
-    expect(buildSettingsSearch('vrchat', '?a=1&tab=sleep')).toBe('?a=1&tab=vrchat');
+    expect(buildSettingsSearch('external')).toBe('?tab=external');
+    expect(buildSettingsSearch('external', '?a=1&tab=sleep')).toBe('?a=1&tab=external');
     expect(buildSettingsSearch('calendar', '?a=1&tab=sleep')).toBe('?a=1');
-    expect(parseSettingsHash('#tab=vrchat')).toEqual({ tab: 'vrchat' });
+    expect(parseSettingsHash('#tab=external')).toEqual({ tab: 'external' });
+    expect(parseSettingsHash('#tab=vrchat')).toEqual({ tab: 'external' });
+    expect(parseSettingsHash('', '?tab=discord')).toEqual({ tab: 'external' });
+    expect(parseSettingsHash('', '?tab=steam')).toEqual({ tab: 'external' });
     expect(parseSettingsHash('#share-links', '?tab=discord')).toEqual({ tab: 'sharing', anchor: 'share-links' });
   });
 
@@ -26,8 +29,8 @@ describe('settings tab hash', () => {
     expect(parseSettingsHash('#share-links')).toEqual({ tab: 'sharing', anchor: 'share-links' });
     expect(parseSettingsHash('#highlight-tokens')).toEqual({ tab: 'sharing', anchor: 'highlight-tokens' });
     expect(parseSettingsHash('#bypass-dnd')).toEqual({ tab: 'sharing', anchor: 'bypass-dnd' });
-    expect(parseSettingsHash('#vrchat-friends')).toEqual({ tab: 'vrchat', anchor: 'vrchat-friends' });
-    expect(parseSettingsHash('#discord-user-id')).toEqual({ tab: 'discord', anchor: 'discord-user-id' });
+    expect(parseSettingsHash('#vrchat-friends')).toEqual({ tab: 'external', anchor: 'vrchat-friends' });
+    expect(parseSettingsHash('#discord-user-id')).toEqual({ tab: 'external', anchor: 'discord-user-id' });
     expect(parseSettingsHash('#dnd_event_pattern')).toEqual({ tab: 'matching', anchor: 'dnd_event_pattern' });
     expect(parseSettingsHash('#timezone')).toEqual({ tab: 'calendar', anchor: 'timezone' });
   });
@@ -41,7 +44,7 @@ describe('settings tab hash', () => {
   });
 
   it('has one tab per settings section', () => {
-    expect(Object.keys(SETTINGS_TABS)).toEqual(['calendar', 'availability', 'sleep', 'matching', 'activities', 'sharing', 'connections', 'vrchat', 'discord', 'telegram', 'steam', 'public']);
+    expect(Object.keys(SETTINGS_TABS)).toEqual(['calendar', 'availability', 'sleep', 'matching', 'activities', 'sharing', 'connections', 'external', 'public']);
   });
 
   it('survives malformed percent-encoding', () => {
