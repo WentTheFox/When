@@ -1065,6 +1065,17 @@ hr {
     display: block;
 }
 
+/* One line per block there, not heights proportional to duration (those are inline, hence !important). */
+.wtf-agenda-widget .wtf-fagenda-slot {
+    height: auto !important;
+    min-height: 0 !important;
+    align-items: center;
+}
+
+.wtf-agenda-widget .wtf-fagenda-day-header {
+    padding-block: 0.25rem;
+}
+
 .wtf-fagenda-loading-overlay {
     display: flex;
     align-items: center;
@@ -1221,6 +1232,11 @@ hr {
 
 .wtf-fagenda-slot-icon {
     font-size: 0.9em;
+}
+
+.wtf-agenda-widget .wtf-fagenda-slot-time,
+.wtf-agenda-widget .wtf-fagenda-slot-label {
+    padding: 0.1rem 0;
 }
 
 /* Same fade-at-the-edges treatment as the week view — see that block's
