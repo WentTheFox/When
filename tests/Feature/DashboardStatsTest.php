@@ -109,6 +109,26 @@ class DashboardStatsTest extends TestCase
         $this->assertFalse($today['notAvail']);
     }
 
+    public function test_the_agenda_returns_the_owners_blocks_with_highlights_and_theme(): void
+    {
+        [$user] = $this->ownerWithAliceLink();
+
+        $response = $this->actingAs($user)->getJson('/dashboard/agenda')->assertOk();
+
+        $types = array_column($response->json('events'), 'type');
+        $this->assertContains('unavailable', $types);
+        $this->assertContains('highlighted', $types);
+        $response->assertJsonStructure(['timezone', 'colors' => ['free', 'now'], 'icons' => ['free']]);
+    }
+
+    public function test_the_agenda_needs_a_calendar_and_a_login(): void
+    {
+        $this->getJson('/dashboard/agenda')->assertStatus(401);
+
+        $user = User::factory()->create(['calendar_url_ciphertext' => null]);
+        $this->actingAs($user)->getJson('/dashboard/agenda')->assertJsonPath('error', 'no_calendar');
+    }
+
     /** @return array{0: User, 1: Connection, 2: ShareLink} */
     private function ownerWithAliceLink(): array
     {

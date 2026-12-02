@@ -1060,6 +1060,11 @@ hr {
     }
 }
 
+/* The dashboard widget shows the agenda at every width. */
+.wtf-agenda-widget .wtf-fagenda-wrap {
+    display: block;
+}
+
 .wtf-fagenda-loading-overlay {
     display: flex;
     align-items: center;

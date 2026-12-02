@@ -144,6 +144,8 @@ Route::middleware('auth')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
     Route::get('/dashboard/stats/availability', [DashboardController::class, 'statsAvailability'])
         ->name('dashboard.stats.availability');
+    Route::get('/dashboard/agenda', [DashboardController::class, 'agenda'])
+        ->name('dashboard.agenda');
 
     Route::get('/dashboard/account', [AccountController::class, 'edit'])->name('dashboard.account');
     Route::patch('/dashboard/account/name', [AccountController::class, 'updateName'])

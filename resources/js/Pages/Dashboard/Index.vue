@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
 import { BCard } from 'bootstrap-vue-next';
+import AgendaWidget from '../../dashboard/AgendaWidget.vue';
 import AvailabilityStats from '../../dashboard/AvailabilityStats.vue';
 import ConnectionsGraph from '../../dashboard/ConnectionsGraph.vue';
 import PageHeader from '../../Components/PageHeader.vue';
@@ -93,6 +94,13 @@ function languageName(code: string): string {
   </div>
 
   <div class="row g-4">
+    <div v-if="hasCalendarUrl" class="col-md-6">
+      <BCard class="h-100">
+        <h2 class="h5 mb-3">Today and tomorrow</h2>
+        <AgendaWidget />
+      </BCard>
+    </div>
+
     <div class="col-md-6">
       <BCard v-if="hasCalendarUrl" class="h-100">
         <div class="d-flex justify-content-between align-items-center mb-3">

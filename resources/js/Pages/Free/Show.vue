@@ -39,12 +39,10 @@ import CalendarView from '../../free/CalendarView.vue';
 import AgendaView from '../../free/AgendaView.vue';
 import MonthView from '../../free/MonthView.vue';
 import ViewErrorBoundary from '../../free/ViewErrorBoundary.vue';
-import { BLOCK_ALPHA, fcalTextVars, hexToRgba, hexToRgbTriplet, yiqTextColor } from '../../free/color-utils';
-import { resolveSwatchHex } from '../../free/color-palette';
-import { resolveIcon } from '../../free/icon-palette';
+import { pageIcons, pageStyle } from '../../free/pageTheme';
+import type { PageColors, PageIcons } from '../../free/pageTheme';
 import { useResolvedTheme } from '../../composables/useTheme';
 import { rememberShareLinkToken } from '../../composables/useShareLinkToken';
-import { resolveNowColorHex } from '../../free/now-color-presets';
 import type { AvailabilityResponse } from '../../free/nuxt-blocks';
 
 const props = defineProps<{
@@ -59,27 +57,8 @@ const props = defineProps<{
   textDirection: 'ltr' | 'rtl';
   /** 0=Sunday..6=Saturday, owner-configurable (Settings), default Monday. */
   weekStart: number;
-  colors: {
-    accent: string | null;
-    secondary: string | null;
-    free: string | null;
-    busy: string | null;
-    work: string | null;
-    school: string | null;
-    public: string | null;
-    sleep: string | null;
-    highlighted: string | null;
-    now: string | null;
-  };
-  icons: {
-    free: string | null;
-    busy: string | null;
-    work: string | null;
-    school: string | null;
-    public: string | null;
-    sleep: string | null;
-    highlighted: string | null;
-  };
+  colors: PageColors;
+  icons: PageIcons;
 }>();
 
 // Runs before SiteFooter's own setup (child components mount after this
@@ -90,54 +69,8 @@ if (props.linkFound && props.token) rememberShareLinkToken(props.token);
 
 const resolvedTheme = useResolvedTheme();
 
-const rootStyle = computed(() => {
-  const theme = resolvedTheme.value;
-  const accent = resolveSwatchHex(props.colors.accent, 'accent', theme);
-  const secondary = resolveSwatchHex(props.colors.secondary, 'secondary', theme);
-  const free = resolveSwatchHex(props.colors.free, 'free', theme);
-  const busy = resolveSwatchHex(props.colors.busy, 'busy', theme);
-  const work = resolveSwatchHex(props.colors.work, 'work', theme);
-  const school = resolveSwatchHex(props.colors.school, 'school', theme);
-  const publicColor = resolveSwatchHex(props.colors.public, 'public', theme);
-  const sleep = resolveSwatchHex(props.colors.sleep, 'sleep', theme);
-  const highlighted = resolveSwatchHex(props.colors.highlighted, 'highlighted', theme);
-  const alpha = BLOCK_ALPHA[theme];
-
-  return {
-    '--app-accent': accent,
-    '--app-accent-rgb': hexToRgbTriplet(accent),
-    '--app-accent-text': yiqTextColor(accent),
-    '--app-text-muted': secondary,
-    '--app-color-free': hexToRgba(free, alpha.free),
-    '--app-hue-free': free,
-    '--app-color-busy': hexToRgba(busy, alpha.busy),
-    '--app-color-work': hexToRgba(work, alpha.work),
-    '--app-hue-work': work,
-    '--app-color-school': hexToRgba(school, alpha.school),
-    '--app-hue-school': school,
-    '--app-color-public': hexToRgba(publicColor, alpha.public),
-    '--app-hue-public': publicColor,
-    '--app-color-sleep': hexToRgba(sleep, alpha.sleep),
-    '--app-hue-sleep': sleep,
-    '--app-color-highlighted': hexToRgba(highlighted, alpha.highlighted),
-    '--app-hue-highlighted': highlighted,
-    '--app-color-now': resolveNowColorHex(props.colors.now, theme),
-    ...fcalTextVars(),
-  };
-});
-
-// Icon shape doesn't vary by theme (only the block's own text color does,
-// already handled by rootStyle above) — a flat, non-theme-reactive
-// resolution, unlike rootStyle's color computed.
-const resolvedIcons = computed(() => ({
-  free: resolveIcon(props.icons.free, 'free'),
-  busy: resolveIcon(props.icons.busy, 'busy'),
-  work: resolveIcon(props.icons.work, 'work'),
-  school: resolveIcon(props.icons.school, 'school'),
-  public: resolveIcon(props.icons.public, 'public'),
-  sleep: resolveIcon(props.icons.sleep, 'sleep'),
-  highlighted: resolveIcon(props.icons.highlighted, 'highlighted'),
-}));
+const rootStyle = computed(() => pageStyle(props.colors, resolvedTheme.value));
+const resolvedIcons = computed(() => pageIcons(props.icons));
 
 class LinkExpiredError extends Error {
 }

@@ -17,6 +17,7 @@ use App\Services\Calendar\HighlightWordsResolver;
 use App\Services\Calendar\IcsParser;
 use App\Services\Vrcx\VrchatStaySlots;
 use App\Support\Locales;
+use App\Support\PublicPageTheme;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -175,6 +176,116 @@ class DashboardController extends Controller
         } catch (\Throwable) {
             return response()->json(['error' => 'fetch_failed']);
         }
+    }
+
+    /**
+     * Today and tomorrow, computed like a share link's result but for the owner: every active
+     * link's highlight words and VRChat time at once, with DND events included. Computed on
+     * demand and never cached, like statsAvailability().
+     */
+    public function agenda(
+        Request $request,
+        CalendarFetcher $fetcher,
+        IcsParser $icsParser,
+        EventNormalizer $normalizer,
+        AvailabilityService $availabilityService,
+        HighlightWordsResolver $highlightWordsResolver,
+        VrchatStaySlots $vrchatStaySlots,
+    ): JsonResponse {
+        $user = $request->user();
+
+        if ($user->calendar_url_ciphertext === null) {
+            return response()->json(['error' => 'no_calendar']);
+        }
+
+        try {
+            $today = CarbonImmutable::now($user->timezone ?? 'UTC')->startOfDay();
+            // A day of margin each side, so blocks crossing midnight (and a
+            // browser timezone differing from the unset owner one) stay whole.
+            $rangeStart = $today->subDay();
+            $rangeEnd = $today->addDays(3);
+
+            $icsBody = $fetcher->fetch(Crypt::decryptString($user->calendar_url_ciphertext));
+
+            $rawItems = $icsParser->parse(
+                $icsBody,
+                $rangeStart,
+                $rangeEnd,
+                $user->tentative_pattern,
+                $user->open_end_pattern,
+                $user->open_start_pattern,
+                $user->calendar_parsing_mode,
+                publicEventTitlePattern: $user->public_event_pattern,
+            );
+
+            $words = [];
+            $stays = [];
+            foreach ($user->shareLinks()->active()->with('connection.vrchatStays')->get() as $shareLink) {
+                array_push($words, ...$highlightWordsResolver->forShareLink($shareLink, $user));
+                array_push($stays, ...$vrchatStaySlots->highlightedSlots($shareLink->connection, $rangeStart, $rangeEnd));
+            }
+
+            $result = $availabilityService->compute(
+                events: $normalizer->normalize($rawItems, $user->calendar_parsing_mode),
+                weeklyAvailability: $user->weeklyAvailability(),
+                sleepExceptions: SleepException::where('user_id', $user->id)
+                    ->get(['start_date', 'end_date'])
+                    ->map(fn ($exception) => [
+                        'start' => CarbonImmutable::parse($exception->start_date),
+                        'end' => CarbonImmutable::parse($exception->end_date),
+                    ])
+                    ->all(),
+                dndEventPattern: $user->dnd_event_pattern,
+                napEventPattern: $user->nap_event_pattern,
+                highlightWords: array_values(array_unique($words)),
+                bypassDnd: true,
+                rangeStart: $rangeStart,
+                rangeEnd: $rangeEnd,
+                highlightClausePattern: $user->highlight_clause_pattern,
+                activityClausePattern: $user->activity_clause_pattern,
+                highlightSplitPattern: $user->highlight_split_pattern,
+                activityLocalizations: $user->activityLocalizations->map(fn ($r) => ['pattern' => $r->pattern, 'label' => $r->label, 'icon_key' => $r->icon_key, 'color_key' => $r->color_key, 'has_capture_group' => $r->has_capture_group])->all(),
+                extraHighlighted: $this->unionSlots($stays),
+            );
+
+            return response()->json([
+                'events' => $result->toArray(),
+                'timezone' => $user->timezone,
+                ...PublicPageTheme::for($user),
+            ]);
+        } catch (\Throwable) {
+            return response()->json(['error' => 'fetch_failed']);
+        }
+    }
+
+    /**
+     * Fuses overlapping VRChat slots, so time spent with several connections shows once.
+     *
+     * @param  list<AvailabilitySlot>  $slots  All alike apart from their times.
+     * @return list<AvailabilitySlot>
+     */
+    private function unionSlots(array $slots): array
+    {
+        usort($slots, fn (AvailabilitySlot $a, AvailabilitySlot $b) => $a->start <=> $b->start);
+
+        $merged = [];
+        foreach ($slots as $slot) {
+            $last = end($merged);
+
+            if ($last === false || $slot->start->gt($last->end)) {
+                $merged[] = $slot;
+            } elseif ($slot->end->gt($last->end)) {
+                $merged[count($merged) - 1] = new AvailabilitySlot(
+                    start: $last->start,
+                    end: $slot->end,
+                    type: $last->type,
+                    activity: $last->activity,
+                    activityIcon: $last->activityIcon,
+                );
+            }
+        }
+
+        return array_values($merged);
     }
 
     /** @return array<string, mixed> */
