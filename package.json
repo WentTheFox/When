@@ -17,7 +17,7 @@
         "@types/qrcode": "^1.5.6",
         "@vitejs/plugin-vue": "^6.0.8",
         "@vue/test-utils": "^2.5.1",
-        "axios": "^1.19.0",
+        "axios": "^1.21.1",
         "bootstrap": "^5.3.8",
         "concurrently": "^9.2.4",
         "happy-dom": "^21.0.4",
@@ -40,7 +40,7 @@
         "qrcode": "^1.5.4",
         "regexpp": "^3.2.0",
         "simple-icons": "^16.37.0",
-        "vue": "^3.5.41",
+        "vue": "^3.5.46",
         "vuedraggable": "^4.1.0"
     }
 }
